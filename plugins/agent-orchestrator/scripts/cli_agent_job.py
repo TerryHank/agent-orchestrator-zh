@@ -6,7 +6,11 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import fnmatch
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+    import msvcrt
 from contextlib import contextmanager
 import hashlib
 import json
@@ -546,7 +550,14 @@ def write_json(path: Path, value: dict[str, Any]) -> None:
             handle.write(json.dumps(value, indent=2, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp, path)
+        for attempt in range(20):
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError:
+                if os.name != "nt" or attempt == 19:
+                    raise
+                time.sleep(0.05)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -634,12 +645,22 @@ def pending_questions(path: Path) -> list[dict[str, Any]]:
 def record_lock(path: Path):
     """Serialize CLI and threaded HTTP transitions, including worker expiry."""
     lock_path = path.with_suffix(".lock")
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            # Windows permits locking a byte beyond EOF; writing before taking
+            # the lock would fail when another process already owns that byte.
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
         yield
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        else:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         os.close(fd)
 
 
@@ -863,6 +884,9 @@ os.environ["AGENT_ORCHESTRATOR_HOME"] = {str(state_home())!r}
 
 if len(sys.argv) < 2 or sys.argv[1] not in {{"ask", "event"}}:
     raise SystemExit("usage: channel.py <ask|event> [arguments]")
+if os.name == "nt":
+    import subprocess
+    raise SystemExit(subprocess.run([sys.executable, RUNNER, sys.argv[1], JOB_ID, *sys.argv[2:]], creationflags=subprocess.CREATE_NO_WINDOW).returncode)
 os.execv(sys.executable, [sys.executable, RUNNER, sys.argv[1], JOB_ID, *sys.argv[2:]])
 """
     wrapper.write_text(content, encoding="utf-8")
@@ -879,14 +903,14 @@ credentials, touch production, or broaden scope. Codex will review your diff and
 Publish a short phase update before edits, before tests, and whenever the phase changes:
 
 ```bash
-python3 {channel_path} event --phase <phase> --message '<short factual update>'
+"{sys.executable}" "{channel_path}" event --phase <phase> --message '<short factual update>'
 ```
 
 If an ambiguity would change public behavior, scope, data handling, permissions, or security, ask
 Codex instead of guessing. This call waits and prints Codex's answer back to you:
 
 ```bash
-python3 {channel_path} ask --question '<one concrete question>' --wait-seconds 1800
+"{sys.executable}" "{channel_path}" ask --question '<one concrete question>' --wait-seconds 1800
 ```
 
 For private or multiline text, write it to a file and use `--question-file <path>` instead of
@@ -2383,6 +2407,20 @@ def job_dir(job_id: str, must_exist: bool = True) -> Path:
 def pid_alive(pid: Any) -> bool:
     if not isinstance(pid, int) or pid <= 0:
         return False
+    if os.name == "nt":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == 5
+        try:
+            code = ctypes.c_ulong()
+            return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259
+        finally:
+            kernel.CloseHandle(handle)
     try:
         os.kill(pid, 0)
         return True
@@ -3091,6 +3129,7 @@ def command_launch(args: argparse.Namespace) -> int:
         stdout=runner_log,
         stderr=runner_log,
         start_new_session=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         close_fds=True,
     )
     runner_log.close()
@@ -3122,6 +3161,9 @@ def command_launch(args: argparse.Namespace) -> int:
 
 
 def terminate_process_group(pid: int, force: bool = False) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        return
     try:
         os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
     except ProcessLookupError:
@@ -3189,6 +3231,7 @@ def command_worker(args: argparse.Namespace) -> int:
                     stdout=stdout_handle,
                     stderr=stderr_handle,
                     start_new_session=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     close_fds=True,
                 )
                 meta.update(
@@ -3249,6 +3292,8 @@ def command_worker(args: argparse.Namespace) -> int:
         else:
             state = "succeeded" if exit_code == 0 else "failed"
     except Exception as exc:  # Worker must leave durable failure evidence.
+        if "child" in locals() and child.poll() is None:
+            terminate_process_group(child.pid, force=True)
         with stderr_path.open("ab") as stderr_handle:
             stderr_handle.write(
                 f"runner error: {type(exc).__name__}: {exc}\n".encode(
@@ -3837,6 +3882,7 @@ def command_ensure_dashboard(args: argparse.Namespace) -> int:
                 stdout=log,
                 stderr=log,
                 start_new_session=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 close_fds=True,
             )
             log.close()

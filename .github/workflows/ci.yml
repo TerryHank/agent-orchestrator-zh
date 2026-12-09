@@ -21,5 +21,27 @@ jobs:
           python3 -m json.tool plugins/agent-orchestrator/.codex-plugin/plugin.json >/dev/null
       - name: Compile runner
         run: python3 -m py_compile plugins/agent-orchestrator/scripts/cli_agent_job.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check dashboard JavaScript
+        run: node --check plugins/agent-orchestrator/web/app.js
       - name: Run tests
         run: python3 -m unittest discover -s plugins/agent-orchestrator/tests -v
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Localization and Windows runtime
+        shell: pwsh
+        run: |
+          python -m unittest discover -s plugins/agent-orchestrator/tests -p test_localization.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s plugins/agent-orchestrator/tests -p test_windows_runtime.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s plugins/agent-orchestrator/tests -p test_dashboard_server.py -v
+          exit $LASTEXITCODE

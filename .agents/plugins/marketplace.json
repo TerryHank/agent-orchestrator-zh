@@ -1,7 +1,7 @@
 {
   "name": "agent-orchestrator",
   "interface": {
-    "displayName": "Agent Orchestrator"
+    "displayName": "Agent Orchestrator 中文版"
   },
   "plugins": [
     {

@@ -312,19 +312,19 @@ class DashboardTests(unittest.TestCase):
 
     def test_static_sources_define_accessible_keyed_agents_navigation(self):
         web = SCRIPTS.parent / "web"
-        html = (web / "index.html").read_text()
-        script = (web / "app.js").read_text()
-        styles = (web / "styles.css").read_text()
+        html = (web / "index.html").read_text(encoding="utf-8")
+        script = (web / "app.js").read_text(encoding="utf-8")
+        styles = (web / "styles.css").read_text(encoding="utf-8")
         self.assertIn(
-            '<aside class="agents-sidebar" aria-label="Agent navigation">', html
+            '<aside class="agents-sidebar" aria-label="智能体导航">', html
         )
         self.assertIn(
-            '<nav id="agent-navigation" aria-label="Agents in selected project">', html
+            '<nav id="agent-navigation" aria-label="所选项目的智能体">', html
         )
         self.assertIn('id="agent-count"', html)
         self.assertIn("reconcile($('agent-navigation'), items", script)
         self.assertIn("button.setAttribute('aria-current'", script)
-        self.assertIn("'Project overview'", script)
+        self.assertIn("'项目总览'", script)
         self.assertIn("selected ? [selected]", script)
         self.assertIn(".agents-sidebar", styles)
         self.assertIn(".agent-nav-button[aria-current=true]", styles)
@@ -533,9 +533,14 @@ class DashboardTests(unittest.TestCase):
             self.request(url, "POST", {"answer": "Legacy still works"})[0], 200
         )
         directory = jobs.job_dir("alpha") / "channel" / "questions"
-        (directory / "linked.json").symlink_to(
-            jobs.feedback_dir("feedback-a") / "feedback.json"
-        )
+        try:
+            (directory / "linked.json").symlink_to(
+                jobs.feedback_dir("feedback-a") / "feedback.json"
+            )
+        except OSError as exc:
+            if os.name == "nt" and exc.winerror == 1314:
+                self.skipTest("Windows session lacks symbolic-link privilege")
+            raise
         self.assertEqual(len(jobs.read_questions(jobs.job_dir("alpha"))), 1)
         self.assertEqual(
             self.request(

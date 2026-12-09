@@ -5,6 +5,18 @@ description: Route durable coding plans between user-selected coordinator and ex
 
 # Orchestrate CLI Agents
 
+## 中文版的安装来源与维护
+
+这是 TerryHank 的中文版分支，持久源码位于用户自己的工作目录，而非插件缓存。
+安装来源应保持为 `https://github.com/TerryHank/agent-orchestrator-zh.git`；
+Gitee 镜像为 `https://gitee.com/TerryHank/agent-orchestrator-zh.git`。
+更新时从中文版仓库获取代码；合并上游后保留 `web/` 的中文界面、`lang="zh-CN"`
+和 Windows 兼容修复，并运行仓库的本地化测试。不要用上游英文文件覆盖中文版。
+只修改缓存或在浏览器中临时翻译不能固化汉化。需要修复安装来源时，使用仓库根目录的
+`tools/install_zh.py`；更新后可重复运行，它只更新中文静态界面，不重启服务或任务。
+Windows 上应使用可用的 Python 3 可执行文件，不要假定存在 `python3` 命令。
+
+
 Use Codex as the coordinator and durable job state as external memory. Give each implementation
 worker a bounded context capsule, then let the selected execution model implement and exit. Treat
 every worker as untrusted until its diff and tests are independently reviewed.

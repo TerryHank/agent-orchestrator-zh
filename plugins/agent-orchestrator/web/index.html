@@ -1,50 +1,50 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Agent Orchestrator</title>
+  <title>Agent Orchestrator 中文版</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <a class="skip-link" href="#project-title">Skip to project</a>
+  <a class="skip-link" href="#project-title">跳转到项目</a>
   <div class="shell">
-    <aside class="rail" aria-label="Project navigation">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">O</span>Agent Orchestrator</div>
-      <div class="rail-current"><span>Projects</span><span id="project-count">0</span></div>
-      <div class="rail-label">PROJECTS</div>
-      <nav id="projects" aria-label="Projects"><p class="empty">Loading projects…</p></nav>
-      <footer class="rail-footer"><time id="clock"></time><div id="connection"><span class="dot blue"></span>Connecting locally</div><span class="privacy">Private · this computer only</span></footer>
+    <aside class="rail" aria-label="项目导航">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">O</span>智能体编排控制台</div>
+      <div class="rail-current"><span>项目</span><span id="project-count">0</span></div>
+      <div class="rail-label">项目列表</div>
+      <nav id="projects" aria-label="项目"><p class="empty">正在加载项目…</p></nav>
+      <footer class="rail-footer"><time id="clock"></time><div id="connection"><span class="dot blue"></span>正在连接本机服务</div><span class="privacy">仅本机访问 · 数据保存在本地</span></footer>
     </aside>
-    <aside class="agents-sidebar" aria-label="Agent navigation">
-      <header class="agents-nav-header"><div><h2>Agents</h2><p>All project agents</p></div><span id="agent-count">0</span></header>
-      <nav id="agent-navigation" aria-label="Agents in selected project"></nav>
-      <p id="agent-navigation-empty" class="empty">Select a project to see its agents.</p>
+    <aside class="agents-sidebar" aria-label="智能体导航">
+      <header class="agents-nav-header"><div><h2>智能体</h2><p>项目中的全部智能体</p></div><span id="agent-count">0</span></header>
+      <nav id="agent-navigation" aria-label="所选项目的智能体"></nav>
+      <p id="agent-navigation-empty" class="empty">选择项目以查看智能体。</p>
     </aside>
     <main id="main">
       <header class="project-header">
-        <div><h1 id="project-title" tabindex="-1">Projects</h1><p id="project-subtitle" class="muted">Connecting to your local agents…</p></div>
-        <div class="toolbar"><label class="filter-label" for="filter">Filter</label><select id="filter"><option value="all">All agents</option><option value="attention">Needs attention</option><option value="active">Active</option><option value="complete">Accepted</option></select><button id="pause" type="button" aria-pressed="false">Pause refresh</button></div>
+        <div><h1 id="project-title" tabindex="-1">项目</h1><p id="project-subtitle" class="muted">正在连接本地智能体…</p></div>
+        <div class="toolbar"><label class="filter-label" for="filter">筛选</label><select id="filter"><option value="all">全部智能体</option><option value="attention">需要关注</option><option value="active">运行中</option><option value="complete">已验收</option></select><button id="pause" type="button" aria-pressed="false">暂停刷新</button></div>
       </header>
       <div id="notice" role="status" aria-live="polite"></div>
-      <section id="health" class="health" aria-label="Project health"></section>
-      <div class="table-heading"><h2 id="agents-heading">Agents</h2><span id="refresh-status" class="muted">Refreshes every 2 seconds</span></div>
-      <div class="table-scroll"><table aria-labelledby="agents-heading"><colgroup><col class="agent-col"><col class="model-col"><col class="task-col"><col class="phase-col"><col class="time-col"><col class="state-col"></colgroup><thead><tr><th scope="col">Agent</th><th scope="col">Model / CLI</th><th scope="col">Current task</th><th scope="col">Phase</th><th scope="col">Elapsed</th><th scope="col">State</th></tr></thead><tbody id="agents"></tbody></table></div>
-      <p id="table-empty" class="empty" hidden>No agents match this filter.</p>
+      <section id="health" class="health" aria-label="项目概况"></section>
+      <div class="table-heading"><h2 id="agents-heading">智能体</h2><span id="refresh-status" class="muted">每 2 秒刷新一次</span></div>
+      <div class="table-scroll"><table aria-labelledby="agents-heading"><colgroup><col class="agent-col"><col class="model-col"><col class="task-col"><col class="phase-col"><col class="time-col"><col class="state-col"></colgroup><thead><tr><th scope="col">智能体</th><th scope="col">模型 / CLI</th><th scope="col">当前任务</th><th scope="col">阶段</th><th scope="col">已用时间</th><th scope="col">状态</th></tr></thead><tbody id="agents"></tbody></table></div>
+      <p id="table-empty" class="empty" hidden>没有符合筛选条件的智能体。</p>
     </main>
-    <aside class="inspector" aria-label="Selected agent inspector">
-      <header class="inspector-header"><div><h2 id="inspector-title">Select an agent</h2><p id="inspector-subtitle" class="muted">Messages and questions appear here</p></div><button id="show-messages" type="button">Messages</button></header>
-      <div class="tabs" role="tablist" aria-label="Agent details"><button type="button" role="tab" id="tab-messages" aria-controls="panel-messages" aria-selected="true" data-tab="messages">Messages</button><button type="button" role="tab" id="tab-files" aria-controls="panel-files" aria-selected="false" tabindex="-1" data-tab="files">Files</button><button type="button" role="tab" id="tab-tests" aria-controls="panel-tests" aria-selected="false" tabindex="-1" data-tab="tests">Tests</button><button type="button" role="tab" id="tab-usage" aria-controls="panel-usage" aria-selected="false" tabindex="-1" data-tab="usage">Usage</button></div>
+    <aside class="inspector" aria-label="所选智能体详情">
+      <header class="inspector-header"><div><h2 id="inspector-title">选择智能体</h2><p id="inspector-subtitle" class="muted">这里显示消息和待答问题</p></div><button id="show-messages" type="button">消息</button></header>
+      <div class="tabs" role="tablist" aria-label="智能体详情"><button type="button" role="tab" id="tab-messages" aria-controls="panel-messages" aria-selected="true" data-tab="messages">消息</button><button type="button" role="tab" id="tab-files" aria-controls="panel-files" aria-selected="false" tabindex="-1" data-tab="files">文件</button><button type="button" role="tab" id="tab-tests" aria-controls="panel-tests" aria-selected="false" tabindex="-1" data-tab="tests">测试</button><button type="button" role="tab" id="tab-usage" aria-controls="panel-usage" aria-selected="false" tabindex="-1" data-tab="usage">用量</button></div>
       <p id="detail-status" class="muted" role="status"></p>
       <section id="panel-messages" role="tabpanel" aria-labelledby="tab-messages"><ol id="timeline" class="timeline"></ol></section>
       <section id="panel-files" role="tabpanel" aria-labelledby="tab-files" hidden><div id="files"></div></section>
       <section id="panel-tests" role="tabpanel" aria-labelledby="tab-tests" hidden><div id="tests"></div></section>
       <section id="panel-usage" role="tabpanel" aria-labelledby="tab-usage" hidden><div id="usage"></div></section>
-      <section id="questions" aria-label="Questions needing your answer"></section>
-      <section id="summary" class="summary" aria-label="Agent summary"></section>
-      <section id="history" aria-label="Answered questions"></section>
-      <details id="local-logs"><summary>Local / private log tails</summary><p class="muted">Only the selected agent’s last 8 KiB per stream. May contain private repository content.</p><h3>Standard output</h3><pre id="stdout"></pre><h3>Standard error</h3><pre id="stderr"></pre></details>
+      <section id="questions" aria-label="需要你回答的问题"></section>
+      <section id="summary" class="summary" aria-label="智能体摘要"></section>
+      <section id="history" aria-label="已回答的问题"></section>
+      <details id="local-logs"><summary>本地日志末尾（可能含私密内容）</summary><p class="muted">每个输出流仅显示所选智能体最后 8 KiB 内容，可能包含私有仓库信息。</p><h3>标准输出</h3><pre id="stdout"></pre><h3>标准错误</h3><pre id="stderr"></pre></details>
     </aside>
   </div>
 </body>
