@@ -5,24 +5,24 @@
 - GitHub：<https://github.com/TerryHank/agent-orchestrator-zh>
 - Gitee：<https://gitee.com/TerryHank/agent-orchestrator-zh>
 - 基于 [Augani/agent-orchestrator](https://github.com/Augani/agent-orchestrator) 的 `8d9b897`，遵循 [MIT 许可证](LICENSE)，保留原作者及版权声明。
-- 原版文档：[README.upstream.md](README.upstream.md)。本分支版本：`0.7.3-zh.1`。
+- 原版文档：[README.upstream.md](README.upstream.md)。本分支版本：`0.7.4-zh.1`。
 
-## 待答问题由用户人工回复
+## 执行细节由 Codex 处理，决策交给用户
 
-默认 `question_owner=user`：Codex 收集并带回 CLI 和项目待答问题，由用户人工回答；收到答案后按问题 ID 回传，不擅自替用户选答案。原有工作目录偏好和其他设置保留。
+默认 `question_owner=coordinator`：Codex 先查现有计划、决定、代码和配置，解答有依据且已获授权的执行细节；需要用户拍板的目标、范围、取舍及授权问题再带回聊天。项目决策反馈和明确标为用户负责的问题仍交给用户，已明确授权的动作不重复索要批准。不会按关键词自动批准操作。
 
 ```powershell
-python plugins/agent-orchestrator/scripts/cli_agent_job.py preferences --question-owner user --json
+python plugins/agent-orchestrator/scripts/cli_agent_job.py preferences --question-owner coordinator --json
 python plugins/agent-orchestrator/scripts/cli_agent_job.py inbox --plan-id <计划ID> --json
 ```
 
-收件箱包含问题正文、来源、稳定的 `inbox_id` 及 `reply_route`。协调器将问题提交到当前聊天，用户回答后再使用现有 `answer` / `answer-feedback` 命令按 ID 回传。等待一个执行器的 `wait` 也会返回同计划其他执行器的待答内容和 `relay_to_user` 动作，避免只在网页上留下“待回答”标记。
+收件箱包含正文、来源、稳定的 `inbox_id` 及 `reply_route`。Codex 按上下文判断后处理或转问，再使用现有 `answer` / `answer-feedback` 命令回传。混合问题先查清执行部分，只将需要拍板的部分问用户，得到决定后回传完整答案。等待一个执行器的 `wait` 也会返回同计划其他执行器的问题和 `resolve_or_relay` 动作。收件箱本身只收集，不会生成猜测答案。需恢复全人工模式时可显式设置 `--question-owner user`。
 
 ```powershell
 python plugins/agent-orchestrator/scripts/cli_agent_job.py inbox --wait-for-input --timeout-seconds 45 --json
 ```
 
-回传依赖 Codex 正在监控/等待；当前不包含在 Codex 完全闲置时自动唤醒会话的后台服务。`--include-expired` 仅用于查看超时旧问题，`accepts_reply=false` 的问题不会被自动重开或冒称为仍在等待。7 项隔离测试覆盖收集不代答、人工答复准确回传、跨执行器提醒、计划隔离和旧问题处理。
+回传依赖 Codex 正在监控/等待；当前不包含在 Codex 完全闲置时自动唤醒会话的后台服务。`--include-expired` 仅用于查看超时旧问题，`accepts_reply=false` 的问题不会被自动重开。10 项隔离测试覆盖执行问题分流、用户决策保留、原全人工模式、准确回传、跨执行器提醒、计划隔离和旧问题处理。
 
 ## 自动分工与方向纠偏
 

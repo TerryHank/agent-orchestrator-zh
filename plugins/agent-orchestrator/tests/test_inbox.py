@@ -22,6 +22,7 @@ class HumanInboxTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.workspace = self.root / 'project'
         self.workspace.mkdir()
+        jobs.save_preferences({'workspace_mode': 'worktree', 'question_owner': 'user'})
 
     def job(self, name, *, question=None, state='pending', plan='one-plan', legacy=False):
         path = jobs.job_dir(name, must_exist=False)
@@ -73,6 +74,32 @@ class HumanInboxTests(unittest.TestCase):
         self.assertEqual(result['workspace_mode'], 'project')
         self.assertEqual(result['unrelated_setting'], 'keep')
         self.assertEqual(jobs.load_preferences()['question_owner'], 'user')
+
+    def test_default_policy_lets_codex_triage_execution_details(self):
+        with patch.object(jobs, 'preferences_path', return_value=self.root / 'unset.json'):
+            self.assertEqual(jobs.load_preferences()['question_owner'], 'coordinator')
+
+    def test_triage_policy_routes_worker_details_to_codex_and_project_decisions_to_user(self):
+        self.invoke('preferences', '--question-owner', 'coordinator', '--json')
+        self.job('execution', question='Which configured test command should I use?')
+        jobs.create_feedback(self.workspace, 'Change the product scope?', feedback_id='decision', notify=False)
+        with patch.object(jobs, 'answer_worker_question', side_effect=AssertionError('collector must not guess')):
+            _, result = self.invoke('inbox', '--json')
+        self.assertTrue(result['coordinator_can_answer_execution_details'])
+        worker = next(item for item in result['items'] if item['source'] == 'worker')
+        decision = next(item for item in result['items'] if item['source'] == 'orchestrator')
+        self.assertEqual(worker['question_owner'], 'coordinator')
+        self.assertEqual(decision['question_owner'], 'user')
+        self.assertIn('不要重复索要已有授权', result['relay_instruction'])
+
+    def test_triage_wait_still_surfaces_other_workers_questions(self):
+        self.invoke('preferences', '--question-owner', 'coordinator', '--json')
+        self.job('current')
+        self.job('other', question='Find the test fixture path from the plan.')
+        code, result = self.invoke('wait', 'current', '--timeout-seconds', '0.1', '--json')
+        self.assertEqual(code, 3)
+        self.assertEqual(result['coordinator_action'], 'resolve_or_relay')
+        self.assertEqual(result['pending_inputs'][0]['job_id'], 'other')
 
     def test_expired_questions_are_diagnostic_and_never_reopened(self):
         path = self.job('old', question='Old question', state='expired')

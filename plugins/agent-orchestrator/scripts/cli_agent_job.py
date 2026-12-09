@@ -522,12 +522,12 @@ def preferences_path() -> Path:
 def load_preferences() -> dict[str, str]:
     path = preferences_path()
     if not path.is_file():
-        return {"workspace_mode": "worktree", "question_owner": "user"}
+        return {"workspace_mode": "worktree", "question_owner": "coordinator"}
     value = read_json(path)
     mode = value.get("workspace_mode")
     if mode not in WORKSPACE_MODES:
         raise RunnerError("preferences.json has an invalid workspace_mode")
-    return {**value, "workspace_mode": mode, "question_owner": value.get("question_owner", "user")}
+    return {**value, "workspace_mode": mode, "question_owner": value.get("question_owner", "coordinator")}
 
 
 def save_preferences(preferences: dict[str, str]) -> None:
@@ -649,8 +649,9 @@ def pending_questions(path: Path) -> list[dict[str, Any]]:
 
 def pending_inputs(*, plan_id: str | None = None, workspace: str | None = None,
                    include_expired: bool = False) -> list[dict[str, Any]]:
-    """Collect human questions without executing agents or answering any record."""
+    """Collect questions for coordinator triage without answering any record."""
     items = []
+    owner = load_preferences()["question_owner"]
 
     def matches(record):
         return (not plan_id or record.get("plan_id") == plan_id) and (
@@ -674,7 +675,7 @@ def pending_inputs(*, plan_id: str | None = None, workspace: str | None = None,
                 **question, "inbox_id": f"worker:{path.name}:{question['id']}",
                 "source": "worker", "job_id": path.name, "cli": meta.get("cli", meta.get("agent")),
                 "role": meta.get("role"), "plan_id": meta.get("plan_id"),
-                "question_owner": "user", "accepts_reply": state == "pending",
+                "question_owner": question.get("question_owner", owner), "accepts_reply": state == "pending",
                 "reply_route": {"command": "answer", "job_id": path.name, "question_id": question["id"]},
             })
     for record in read_feedback():
@@ -692,9 +693,17 @@ def command_inbox(args: argparse.Namespace) -> int:
     while True:
         items = pending_inputs(plan_id=args.plan_id, workspace=workspace, include_expired=args.include_expired)
         if items or not args.wait_for_input or time.monotonic() >= deadline:
-            print(json.dumps({"question_owner": load_preferences()["question_owner"],
+            owner = load_preferences()["question_owner"]
+            instruction = (
+                "Codex 先查阅现有计划、代码和配置，处理已有授权且有依据的执行细节；"
+                "仅将需要用户拍板的问题带回聊天，按问题 ID 回传完整答复。不要重复索要已有授权。"
+                if owner == "coordinator" else
+                "将待答问题带回当前聊天，由用户人工回答；收到答复后按 inbox_id 对应回传，不代答。"
+            )
+            print(json.dumps({"question_owner": owner,
+                              "coordinator_can_answer_execution_details": owner == "coordinator",
                               "auto_answer": False, "count": len(items), "items": items,
-                              "relay_instruction": "将待答问题带回当前聊天，由用户人工回答；收到答复后按 inbox_id 对应回传，不代答。"},
+                              "relay_instruction": instruction},
                              ensure_ascii=False, indent=2))
             return 0
         time.sleep(min(1, max(0.05, deadline - time.monotonic())))
@@ -2177,7 +2186,7 @@ def command_plan_checkpoint(args: argparse.Namespace) -> int:
         ),
         "coordinator_actions": [
             {"job_id": job["job_id"], "action": (
-                ("relay_to_user" if load_preferences()["question_owner"] == "user" else "answer") if job.get("attention_required") else
+                ("relay_to_user" if load_preferences()["question_owner"] == "user" else "resolve_or_relay") if job.get("attention_required") else
                 "review" if job.get("acceptance_state") == "awaiting_review" else
                 "repair" if job.get("execution_state") in {"failed", "timed_out", "lost", "scope_violated"}
                 or job.get("acceptance_state") in {"repair_required", "rejected"} else "monitor"
@@ -2505,7 +2514,7 @@ def dispatch_decision(args: argparse.Namespace) -> tuple[dict[str, Any], dict[st
         "execution_owner": "codex" if owner == "coordinator" else "cli",
         "action": "coordinate" if owner == "coordinator" else "delegate",
         "task_type": task_type,
-        "coordinator_responsibilities": ["规划和拆分", "方向纠偏", "转交待答问题并回传用户答复", "独立审查和验收"],
+        "coordinator_responsibilities": ["规划和拆分", "方向纠偏", "处理执行细节并转交用户决策", "独立审查和验收"],
         "reason": "规划、决策与最终审查由 Codex 负责" if owner == "coordinator" else "有明确交付物的执行任务交给 CLI",
     }
     if owner == "coordinator":
@@ -3678,14 +3687,14 @@ def command_wait(args: argparse.Namespace) -> int:
     deadline = time.monotonic() + args.timeout_seconds
     while True:
         status = get_status(path)
-        if load_preferences()["question_owner"] == "user":
-            questions = pending_inputs(plan_id=status.get("plan_id"),
-                                       workspace=None if status.get("plan_id") else status.get("workspace"))
-            if questions:
-                status.update(question_owner="user", pending_inputs=questions,
-                              coordinator_action="relay_to_user")
-                print_value(status, args.json)
-                return 3
+        owner = load_preferences()["question_owner"]
+        questions = pending_inputs(plan_id=status.get("plan_id"),
+                                   workspace=None if status.get("plan_id") else status.get("workspace"))
+        if questions:
+            status.update(question_owner=owner, pending_inputs=questions,
+                          coordinator_action="relay_to_user" if owner == "user" else "resolve_or_relay")
+            print_value(status, args.json)
+            return 3
         if status["state"] == "needs_input":
             print_value(status, args.json)
             return 3

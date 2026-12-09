@@ -1,6 +1,6 @@
 {
   "name": "agent-orchestrator",
-  "version": "0.7.3-zh.1",
+  "version": "0.7.4-zh.1",
   "description": "Agent Orchestrator 中文版：跨 CLI 智能体编排、本地中文监控面板与 Windows 兼容修复。",
   "author": {
     "name": "Augustus Otu",
