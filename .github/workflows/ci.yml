@@ -41,6 +41,8 @@ jobs:
         run: |
           python -m unittest discover -s plugins/agent-orchestrator/tests -p test_localization.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s plugins/agent-orchestrator/tests -p test_dispatch.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s plugins/agent-orchestrator/tests -p test_windows_runtime.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s plugins/agent-orchestrator/tests -p test_dashboard_server.py -v

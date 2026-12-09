@@ -83,6 +83,12 @@ TASK_TYPES = (
     "performance",
     "documentation",
 )
+# Initial routing preferences, not benchmark claims; reviewed outcomes can override them.
+CLI_TASK_AFFINITY = {
+    "workbuddy": ("documentation", "tests"),
+    "qoder": ("backend", "debugging", "migration", "general"),
+    "antigravity": ("frontend", "performance", "security"),
+}
 MODEL_EVIDENCE_PATH = (
     Path(__file__).resolve().parents[1]
     / "skills"
@@ -910,6 +916,10 @@ Publish a short phase update before edits, before tests, and whenever the phase 
 "{sys.executable}" "{channel_path}" event --phase <phase> --message '<short factual update>'
 ```
 
+Read the event command's JSON response. If it includes coordinator_guidance, apply its newest
+correction before the next step while staying within the user's task and existing permissions.
+Report evidence and questions through this channel; Codex owns planning, direction, and acceptance.
+
 If an ambiguity would change public behavior, scope, data handling, permissions, or security, ask
 Codex instead of guessing. This call waits and prints Codex's answer back to you:
 
@@ -1028,6 +1038,9 @@ def validate_profile(name: str, raw: Any) -> dict[str, Any]:
         "docs_url",
         "install_hint",
         "executable_candidates",
+        "context_policy",
+        "context_limits",
+        "env",
     }
     unknown_keys = sorted(set(raw) - allowed_keys)
     if unknown_keys:
@@ -1051,6 +1064,14 @@ def validate_profile(name: str, raw: Any) -> dict[str, Any]:
         if raw["maturity"] not in {"stable", "preview", "legacy"}:
             raise RunnerError(f"{name}.maturity must be stable, preview, or legacy")
         profile["maturity"] = raw["maturity"]
+    for key in ("context_policy", "context_limits", "env"):
+        if key in raw:
+            profile[key] = raw[key]
+    if "env" in profile and (
+        not isinstance(profile["env"], dict)
+        or not all(isinstance(k, str) and isinstance(v, str) for k, v in profile["env"].items())
+    ):
+        raise RunnerError(f"{name}.env must be a string-to-string object")
     for key in (
         "model_args",
         "cli_agent_args",
@@ -1118,6 +1139,66 @@ def load_profiles(custom_path: Path | None) -> dict[str, dict[str, Any]]:
         for name, raw in agents.items():
             profiles[name] = validate_profile(name, raw)
     return profiles
+
+
+def load_automatic_routing(custom_path: Path) -> dict[str, Any]:
+    if not custom_path.is_file():
+        return {}
+    value = read_json(custom_path).get("automatic_routing", {})
+    return value if isinstance(value, dict) and value.get("enabled") else {}
+
+
+def active_executor_counts() -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for path in jobs_dir().glob("*"):
+        if not (path / "meta.json").is_file():
+            continue
+        try:
+            status = get_status(path, details=False)
+        except RunnerError:
+            continue
+        if status.get("execution_state") in {"starting", "running", "cancelling"}:
+            cli = status.get("cli") or status.get("agent")
+            counts[cli] = counts.get(cli, 0) + 1
+    return counts
+
+
+def configured_executor_candidates(
+    routing: dict[str, Any], profiles: dict[str, dict[str, Any]], strategy: str, risk: str
+) -> list[dict[str, Any]]:
+    candidates = []
+    active = active_executor_counts()
+    target_effort = {"low": "low", "medium": "high", "high": "xhigh"}[risk]
+    for order, cli in enumerate(routing.get("clis", [])):
+        profile = profiles.get(cli)
+        if not profile or not resolve_profile_executable(profile)[1]:
+            continue
+        models = list(profile.get("models", []))
+        models = [model for model in models
+                  if not ("astra" in model.casefold() and strategy != "maximum-quality")
+                  and not (is_expensive_executor_model(model) and strategy == "cost-first")]
+        if "model_args" in profile and not models:
+            continue
+        affinity = routing.get("task_affinity", {}).get(cli, CLI_TASK_AFFINITY.get(cli, ()))
+        for model in models if "model_args" in profile else [None]:
+            # Some CLIs expose thinking depth as distinct exact model IDs.
+            depth = next((value for value in ("low", "medium", "high", "xhigh")
+                          if (model or "").endswith("-" + value)), None)
+            effort = None
+            if "reasoning_effort_args" in profile:
+                effort = routing.get("fixed_effort", {}).get(cli, depth or target_effort)
+            candidates.append({
+                "cli": cli, "model": model,
+                "display": f"{cli}={model or DEFAULT_EXECUTOR_LABEL}",
+                "reasoning_effort": effort, "auto_selected": True,
+                "authorization_source": "configured_automatic_routing",
+                "expensive_user_approved": bool(is_expensive_executor_model(model)
+                                                 and strategy != "cost-first"),
+                "task_affinity": list(affinity), "active_jobs": active.get(cli, 0),
+                "prefer_external": routing.get("prefer_external", True),
+                "preference_order": order, "adaptive_effort_match": depth == target_effort,
+            })
+    return candidates
 
 
 def resolve_route(name: str | None) -> dict[str, Any] | None:
@@ -1265,17 +1346,22 @@ def inferred_task_type(status: dict[str, Any]) -> str:
         for key in ("role", "checklist_item", "current_phase")
     ).casefold()
     keywords = {
-        "security": ("security", "auth", "permission", "credential", "vulnerability"),
-        "performance": ("performance", "latency", "optimizer", "benchmark", "profil"),
-        "migration": ("migration", "migrate", "upgrade", "port"),
-        "debugging": ("debug", "diagnos", "repair", "fix", "regression"),
-        "tests": ("test", "coverage", "fixture", "reviewer", "audit"),
-        "frontend": ("frontend", "dashboard", "ui", "css", "react", "swiftui"),
-        "backend": ("backend", "api", "database", "worker", "server", "runtime"),
-        "documentation": ("docs", "documentation", "readme", "article"),
+        "security": ("security", "auth", "permission", "credential", "vulnerability", "安全", "鉴权", "漏洞"),
+        "performance": ("performance", "latency", "optimizer", "benchmark", "profil", "性能", "延迟", "提速"),
+        "migration": ("migration", "migrate", "upgrade", "port", "迁移", "升级"),
+        "debugging": ("debug", "diagnos", "repair", "fix", "regression", "排查", "修复", "故障"),
+        "tests": ("test", "coverage", "fixture", "reviewer", "audit", "测试", "覆盖率"),
+        "frontend": ("frontend", "dashboard", "ui", "css", "react", "swiftui", "前端", "界面", "页面"),
+        "backend": ("backend", "api", "database", "worker", "server", "runtime", "后端", "数据库", "接口"),
+        "documentation": ("docs", "documentation", "readme", "article", "文档", "说明书", "报告"),
     }
     for task_type, markers in keywords.items():
-        if any(marker in text for marker in markers):
+        if any(
+            re.search(r"(?<![a-z0-9_])" + re.escape(marker)
+                      + (r"\b" if marker in {"ui", "api", "port", "auth", "fix"} else ""), text)
+            if marker.isascii() else marker in text
+            for marker in markers
+        ):
             return task_type
     return "general"
 
@@ -1290,8 +1376,11 @@ def local_executor_outcomes(
         if not path.is_dir() or not (path / "meta.json").is_file():
             continue
         try:
-            status = get_status(path)
-            created = dt.datetime.fromisoformat(status["created_at"])
+            meta = read_json(path / "meta.json")
+            created = dt.datetime.fromisoformat(meta["created_at"])
+            if created < cutoff or meta.get("cli") != cli or meta.get("model") != model:
+                continue
+            status = get_status(path, details=False)
         except (RunnerError, KeyError, TypeError, ValueError):
             continue
         if created < cutoff or status.get("cli") != cli or status.get("model") != model:
@@ -1326,7 +1415,8 @@ def local_executor_outcomes(
 
 
 def rank_executor_candidates(
-    candidates: list[dict[str, Any]], strategy: str, risk: str, task_type: str
+    candidates: list[dict[str, Any]], strategy: str, risk: str, task_type: str,
+    *, approved_pool: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     evidence = load_model_evidence()
     ranked: list[dict[str, Any]] = []
@@ -1337,16 +1427,23 @@ def rank_executor_candidates(
             continue
         seen.add(key)
         model = candidate.get("model")
-        if "astra" in (model or "").casefold() and strategy != "maximum-quality":
+        if not approved_pool and "astra" in (model or "").casefold() and strategy != "maximum-quality":
             continue
-        if is_expensive_executor_model(model) and strategy == "cost-first":
+        if not approved_pool and is_expensive_executor_model(model) and strategy == "cost-first":
             continue
         prior = evidence_prior(model, evidence)
         outcomes = local_executor_outcomes(candidate["cli"], model, task_type)
-        score = 100.0 - position * 8 + float(prior.get("capability_tier", 1)) * 2
+        score = 100.0 - candidate.get("preference_order", position) * 8 + float(prior.get("capability_tier", 1)) * 2
         strengths = prior.get("strengths", [])
         if task_type in strengths:
             score += 4
+        if task_type in candidate.get("task_affinity", []):
+            score += 12
+        if candidate.get("adaptive_effort_match"):
+            score += 4
+        if candidate.get("prefer_external") and candidate["cli"] != "codex-cli":
+            score += 16
+        score -= min(candidate.get("active_jobs", 0), 4) * 12
         local_source = "public_prior_only"
         local = outcomes["task"]
         if local["reviewed"] >= 3:
@@ -1379,6 +1476,11 @@ def rank_executor_candidates(
             f"Ranked for {task_type} / {risk} using {entry['evidence_basis']} plus "
             "versioned public capability evidence"
         )
+        if "active_jobs" in entry:
+            entry["selection_reason"] += (
+                f"; task affinity={task_type in entry.get('task_affinity', [])}, "
+                f"active jobs={entry['active_jobs']}, external preference={entry.get('prefer_external', False)}"
+            )
     return ranked, {
         "as_of": evidence.get("as_of"),
         "methodology": evidence.get("methodology"),
@@ -1393,6 +1495,7 @@ def automatic_executor_policy(
     risk: str,
     profiles: dict[str, dict[str, Any]],
     task_type: str = "general",
+    routing: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve a bounded executor pool from explicit orchestration intent and installed CLIs."""
     if strategy not in STRATEGIES:
@@ -1430,6 +1533,9 @@ def automatic_executor_policy(
                 ),
             }
         )
+    if routing:
+        candidates = configured_executor_candidates(routing, profiles, strategy, risk)
+        authorization_source = "configured_automatic_routing"
     allowed, routing_evidence = rank_executor_candidates(
         candidates, strategy, risk, task_type
     )
@@ -1501,7 +1607,7 @@ def validate_executor_selection(
             )
         policy = plan.get("executor_policy") or {}
     else:
-        policy = executor_policy(
+        policy = getattr(args, "dispatch_policy", None) or executor_policy(
             args.approved_executor, args.approved_expensive_executor
         )
 
@@ -1635,6 +1741,14 @@ def build_command(
             )
         values[value_key] = string_value
         argv.extend(profile[profile_key])
+    if profile.get("context_policy") == "codex_catalog_max":
+        limits = profile.get("context_limits", {}).get(model, {})
+        context = limits.get("max_context_window", limits.get("context_window"))
+        if isinstance(context, int) and context > 0:
+            argv.extend(["--config", f"model_context_window={context}"])
+            percent = limits.get("effective_context_window_percent")
+            if isinstance(percent, (int, float)) and 0 < percent <= 100:
+                argv.extend(["--config", f"model_auto_compact_token_limit={int(context * percent / 100)}"])
     command = replace_placeholders(argv, values)
     return command, profile["prompt_transport"]
 
@@ -1834,6 +1948,7 @@ def command_create_plan(args: argparse.Namespace) -> int:
             args.risk,
             load_profiles(config_path(args.config)),
             args.task_type,
+            load_automatic_routing(config_path(args.config)),
         )
     preferences = load_preferences()
     plan = {
@@ -1929,7 +2044,7 @@ def add_usage_totals(target: dict[str, float], usage: Any) -> bool:
 
 
 def compact_job_status(status: dict[str, Any]) -> dict[str, Any]:
-    return {
+    result = {
         key: status.get(key)
         for key in (
             "job_id",
@@ -1945,6 +2060,10 @@ def compact_job_status(status: dict[str, Any]) -> dict[str, Any]:
             "finished_at",
         )
     }
+    if status.get("coordinator_guidance"):
+        result["coordinator_guidance"] = {key: status["coordinator_guidance"].get(key)
+                                         for key in ("version", "delivered_at")}
+    return result
 
 
 def command_plan_checkpoint(args: argparse.Namespace) -> int:
@@ -1996,6 +2115,15 @@ def command_plan_checkpoint(args: argparse.Namespace) -> int:
             "Resume from this checkpoint and the named plan item; do not replay raw logs or the "
             "full coordinator transcript unless the checkpoint identifies missing evidence."
         ),
+        "coordinator_actions": [
+            {"job_id": job["job_id"], "action": (
+                "answer" if job.get("attention_required") else
+                "review" if job.get("acceptance_state") == "awaiting_review" else
+                "repair" if job.get("execution_state") in {"failed", "timed_out", "lost", "scope_violated"}
+                or job.get("acceptance_state") in {"repair_required", "rejected"} else "monitor"
+            )}
+            for job in jobs if job.get("acceptance_state") != "accepted"
+        ],
     }
     print(
         json.dumps(output, indent=2, sort_keys=True)
@@ -2152,6 +2280,9 @@ def command_recommend_executors(args: argparse.Namespace) -> int:
                     "auto_selected": True,
                 }
             )
+        routing = load_automatic_routing(config_path(args.config))
+        if routing:
+            candidates = configured_executor_candidates(routing, profiles, args.strategy, args.risk)
     ranked, evidence = rank_executor_candidates(
         candidates, args.strategy, args.risk, args.task_type
     )
@@ -2291,6 +2422,140 @@ def command_executor_options(args: argparse.Namespace) -> int:
         else json.dumps(output, sort_keys=True)
     )
     return 0
+
+
+def dispatch_decision(args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Any]]:
+    source = Path(args.task_file).expanduser().resolve()
+    if not source.is_file() or source.stat().st_size > MAX_TASK_BYTES:
+        raise RunnerError("Task file is missing or exceeds the existing task size limit")
+    text = source.read_text(encoding="utf-8")
+    objective = named_section_body(text, "Objective") or (text.splitlines() or [""])[0]
+    task_type = args.task_type or inferred_task_type({"role": objective})
+    owner = args.owner
+    if owner == "auto":
+        declared = named_section_body(text, "Execution owner").strip().casefold()
+        coordinator_intent = re.match(
+            r"^(?:plan\b|decide\b|clarify\b|review\b|coordinate\b|规划|制定计划|决定|澄清|审查|验收|纠偏)",
+            objective.strip(), re.IGNORECASE,
+        )
+        owner = declared if declared in {"coordinator", "executor"} else (
+            "coordinator" if coordinator_intent and not args.cli else "executor"
+        )
+    decision = {
+        "execution_owner": "codex" if owner == "coordinator" else "cli",
+        "action": "coordinate" if owner == "coordinator" else "delegate",
+        "task_type": task_type,
+        "coordinator_responsibilities": ["规划和拆分", "方向纠偏", "回答执行问题", "独立审查和验收"],
+        "reason": "规划、决策与最终审查由 Codex 负责" if owner == "coordinator" else "有明确交付物的执行任务交给 CLI",
+    }
+    if owner == "coordinator":
+        return decision, {}
+    plan = None
+    if args.plan_id:
+        _, plan = read_plan(args.plan_id)
+        items = [item for item in plan.get("items", []) if item.get("id") == args.checklist_item]
+        if not items:
+            raise RunnerError(f"Unknown checklist item {args.checklist_item!r}")
+        if items[0].get("state") == "done":
+            decision.update(action="complete", reason="该任务已验收完成")
+            return decision, plan.get("executor_policy") or {}
+        options = executor_options_for_item(plan, items[0])
+        if options["unresolved_attempts"]:
+            attempt = options["unresolved_attempts"][-1]
+            decision.update(action="review" if attempt.get("execution_state") == "succeeded" else "monitor",
+                            existing_job=attempt["job_id"], reason="继续监控或审查已有执行结果，避免重复派发")
+            return decision, plan.get("executor_policy") or {}
+        if options["exhausted"] and not args.cli:
+            decision.update(action="escalate", reason="沿用原执行池耗尽处理规则，请 Codex 处理已有失败证据")
+            return decision, plan.get("executor_policy") or {}
+    goal = plan.get("goal", {}) if plan else {}
+    risk = args.risk or goal.get("risk", "medium")
+    strategy = args.strategy or (args.route if args.route in STRATEGIES else None) or goal.get("strategy", "cost-first")
+    profiles = load_profiles(config_path(args.config))
+    if plan:
+        policy = plan.get("executor_policy") or {}
+    elif args.approved_executor or args.approved_expensive_executor:
+        policy = executor_policy(args.approved_executor, args.approved_expensive_executor)
+    else:
+        policy = automatic_executor_policy(strategy, risk, profiles, task_type,
+                                           load_automatic_routing(config_path(args.config)))
+    candidates = list(policy.get("allowed", []))
+    if plan and not (args.cli or args.model):
+        candidates = [entry for entry in candidates if entry in options["untried"]]
+    active = active_executor_counts()
+    eligible, excluded = [], []
+    for entry in candidates:
+        cli, model = entry["cli"], entry.get("model")
+        if (args.cli and cli != args.cli) or (args.model and model != args.model):
+            continue
+        profile = profiles.get(cli)
+        if not profile or not resolve_profile_executable(profile)[1]:
+            excluded.append({"cli": cli, "reason": "cli_not_installed"})
+            continue
+        if model and "model_args" not in profile:
+            excluded.append({"cli": cli, "reason": "model_selection_not_supported"})
+            continue
+        unsupported = [control for control, field in (
+            ("reasoning_effort", "reasoning_effort_args"), ("cli_agent", "cli_agent_args"),
+            ("max_turns", "max_turns_args"), ("max_cost_usd", "cost_args"),
+        ) if getattr(args, control) is not None and field not in profile]
+        if unsupported and not args.cli:
+            excluded.append({"cli": cli, "reason": "unsupported_requested_controls", "controls": unsupported})
+            continue
+        eligible.append({**entry, "task_affinity": entry.get("task_affinity", list(CLI_TASK_AFFINITY.get(cli, ()))),
+                         "active_jobs": active.get(cli, 0), "prefer_external": not bool(args.cli or args.model),
+                         "adaptive_effort_match": (model or "").endswith("-" + {"low": "low", "medium": "high", "high": "xhigh"}[risk])})
+    ranked, _ = rank_executor_candidates(eligible, strategy, risk, task_type, approved_pool=True)
+    if not ranked:
+        raise RunnerError("No installed executor matches the existing approved pool and explicit selection")
+    decision.update(recommended=ranked[0], alternatives=ranked[1:], excluded=excluded,
+                    risk=risk, strategy=strategy, explicit_selection=bool(args.cli or args.model),
+                    reason=ranked[0]["selection_reason"])
+    return decision, policy
+
+
+def command_dispatch(args: argparse.Namespace) -> int:
+    decision, policy = dispatch_decision(args)
+    if args.dry_run or decision["action"] != "delegate":
+        print(json.dumps(decision, ensure_ascii=False, indent=2))
+        return 0
+    selected = decision["recommended"]
+    args.cli, args.model = selected["cli"], selected.get("model")
+    if args.reasoning_effort is None:
+        args.reasoning_effort = selected.get("reasoning_effort")
+    args.dispatch_decision, args.dispatch_policy = decision, policy
+    return command_launch(args)
+
+
+def command_steer(args: argparse.Namespace) -> int:
+    path = job_dir(args.job_id)
+    message = question_text(argparse.Namespace(question=args.text, question_file=args.file))
+    target = path / "guidance.json"
+    with record_lock(target):
+        previous = read_json(target) if target.exists() else {}
+        guidance = {"version": previous.get("version", 0) + 1, "message": message,
+                    "created_at": utc_now(), "delivered_at": None}
+        write_json(target, guidance)
+    add_event(path, "coordinator_guidance", phase="coordination", message=message,
+              guidance_version=guidance["version"])
+    print(json.dumps({"job_id": args.job_id, "state": "queued", **guidance}, ensure_ascii=False))
+    return 0
+
+
+def take_coordinator_guidance(path: Path) -> dict[str, Any] | None:
+    target = path / "guidance.json"
+    if not target.exists():
+        return None
+    with record_lock(target):
+        guidance = read_json(target)
+        if guidance.get("delivered_at"):
+            return None
+        guidance["delivered_at"] = utc_now()
+        write_json(target, guidance)
+        add_event(path, "coordinator_guidance_delivered", phase="coordination",
+                  message=f"纠偏指令第 {guidance['version']} 版已通过进度通道投递",
+                  guidance_version=guidance["version"])
+        return guidance
 
 
 def validate_terra_fallback(
@@ -2474,7 +2739,7 @@ def usage_summary(log_path: Path) -> dict[str, Any] | None:
     return latest
 
 
-def get_status(path: Path) -> dict[str, Any]:
+def get_status(path: Path, *, details: bool = True) -> dict[str, Any]:
     meta = read_json(path / "meta.json")
     result_path = path / "result.json"
     if result_path.exists():
@@ -2499,6 +2764,9 @@ def get_status(path: Path) -> dict[str, Any]:
     else:
         status["review_state"] = review.get("verdict") if review else "not_ready"
         status["acceptance_state"] = "not_accepted"
+    status["execution_state"] = status["state"]
+    if not details:
+        return status
     if not status.get("usage_summary"):
         status["usage_summary"] = usage_summary(path / "stdout.log")
     questions = pending_questions(path)
@@ -2510,6 +2778,8 @@ def get_status(path: Path) -> dict[str, Any]:
     heartbeat_path = path / "heartbeat.json"
     if heartbeat_path.exists():
         status["heartbeat"] = read_json(heartbeat_path)
+    if (path / "guidance.json").exists():
+        status["coordinator_guidance"] = read_json(path / "guidance.json")
     events = read_events(path, 30)
     progress = [event for event in events if event.get("type") == "worker_progress"]
     status["current_phase"] = progress[-1].get("phase") if progress else None
@@ -3076,8 +3346,10 @@ def command_launch(args: argparse.Namespace) -> int:
         "coordinator_model": args.coordinator_model,
         "reasoning_effort": args.reasoning_effort,
         "task_type": (
-            (plan.get("goal") or {}).get("task_type") if plan is not None else "general"
+            (getattr(args, "dispatch_decision", None) or {}).get("task_type")
+            or ((plan.get("goal") or {}).get("task_type") if plan is not None else "general")
         ),
+        "dispatch_decision": getattr(args, "dispatch_decision", None),
         "cli_agent": args.cli_agent,
         "max_turns": args.max_turns,
         "max_cost_usd": args.max_cost_usd,
@@ -3118,6 +3390,10 @@ def command_launch(args: argparse.Namespace) -> int:
         plan_id=args.plan_id,
         checklist_item=args.checklist_item,
     )
+    if meta.get("dispatch_decision"):
+        add_event(path, "routing_decision", phase="routing",
+                  message=f"自动分发给 {args.cli} / {args.model or DEFAULT_EXECUTOR_LABEL}："
+                          + meta["dispatch_decision"]["reason"])
     if args.plan_id:
         bind_plan_item(args.plan_id, args.checklist_item, selected_job_id)
     runner_log = (path / "runner.log").open("ab", buffering=0)
@@ -3157,6 +3433,7 @@ def command_launch(args: argparse.Namespace) -> int:
         "executor_approval": selected_executor_approval(
             applied_executor_policy, args.cli, args.model
         ),
+        "dispatch_decision": meta.get("dispatch_decision"),
         "workspace": str(workspace),
         "job_dir": str(path),
     }
@@ -3231,6 +3508,7 @@ def command_worker(args: argparse.Namespace) -> int:
                 child = subprocess.Popen(
                     command,
                     cwd=workspace,
+                    env={**os.environ, **meta["profile"].get("env", {})},
                     stdin=stdin_handle,
                     stdout=stdout_handle,
                     stderr=stderr_handle,
@@ -3377,6 +3655,9 @@ def command_event(args: argparse.Namespace) -> int:
     event = add_event(
         channel_dir(path), "worker_progress", phase=args.phase, message=args.message
     )
+    guidance = take_coordinator_guidance(path)
+    if guidance:
+        event["coordinator_guidance"] = guidance
     print(json.dumps(event, sort_keys=True))
     return 0
 
@@ -4146,6 +4427,24 @@ def build_parser() -> argparse.ArgumentParser:
     launch.set_defaults(notify=True)
     launch.add_argument("--json", action="store_true")
     launch.set_defaults(func=command_launch)
+
+    dispatch = subparsers.add_parser(
+        "dispatch", parents=[launch], add_help=False,
+        help="Classify a task and automatically dispatch it within the existing executor pool",
+    )
+    dispatch.add_argument("--dry-run", action="store_true")
+    dispatch.add_argument("--owner", choices=("auto", "coordinator", "executor"), default="auto")
+    dispatch.add_argument("--strategy", choices=STRATEGIES)
+    dispatch.add_argument("--risk", choices=RISKS)
+    dispatch.add_argument("--task-type", choices=TASK_TYPES)
+    dispatch.set_defaults(func=command_dispatch)
+
+    steer = subparsers.add_parser("steer", help="Queue Codex direction for the worker's next progress checkpoint")
+    steer.add_argument("job_id")
+    guidance_input = steer.add_mutually_exclusive_group(required=True)
+    guidance_input.add_argument("--text")
+    guidance_input.add_argument("--file")
+    steer.set_defaults(func=command_steer)
 
     status = subparsers.add_parser("status", help="Read durable job status")
     status.add_argument("job_id")

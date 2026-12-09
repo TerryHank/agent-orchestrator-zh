@@ -1,6 +1,6 @@
 {
   "name": "agent-orchestrator",
-  "version": "0.7.1-zh.1",
+  "version": "0.7.2-zh.1",
   "description": "Agent Orchestrator 中文版：跨 CLI 智能体编排、本地中文监控面板与 Windows 兼容修复。",
   "author": {
     "name": "Augustus Otu",
@@ -20,7 +20,7 @@
   "interface": {
     "displayName": "Agent Orchestrator 中文版",
     "shortDescription": "跨 CLI 智能体编排与中文本地监控面板。",
-    "longDescription": "在本地统一查看项目、智能体、任务进度、问题、测试和用量。中文界面直接随源码提供；保留上游编排行为，增加 Windows 运行兼容。",
+    "longDescription": "Codex 负责规划、监控、纠偏与验收，编排器按任务、负载和已验收记录自动分配 CLI 执行。提供中文监控面板、进度检查点纠偏、持久安装来源及 Windows 兼容。",
     "developerName": "Augustus Otu",
     "category": "Productivity",
     "websiteURL": "https://github.com/TerryHank/agent-orchestrator-zh",

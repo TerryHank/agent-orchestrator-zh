@@ -34,6 +34,11 @@
     } finally { clearTimeout(timeout); }
   }
   const LABELS = {
+    "routing": "任务分发",
+    "routing_decision": "自动分发决策",
+    "coordination": "方向纠偏",
+    "coordinator_guidance": "总指挥纠偏指令",
+    "coordinator_guidance_delivered": "纠偏指令已投递",
     "not_started": "未开始",
     "starting": "启动中",
     "running": "运行中",

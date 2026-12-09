@@ -51,7 +51,7 @@ def replace_file(path: Path, data: bytes) -> None:
         temp.unlink(missing_ok=True)
 
 
-def apply(home: Path, source: str, check: bool = False) -> dict:
+def apply(home: Path, source: str, check: bool = False, update_runtime: bool = False) -> dict:
     if 'lang="zh-CN"' not in (PLUGIN / "web/index.html").read_text(encoding="utf-8"):
         raise ValueError("当前源码不是中文版")
     config = home / "config.toml"
@@ -60,9 +60,10 @@ def apply(home: Path, source: str, check: bool = False) -> dict:
     current = tomllib.loads(text).get("marketplaces", {}).get("agent-orchestrator", {})
     source_ok = current.get("source") == source and current.get("source_type") == "git"
     targets = installed_plugins(home)
+    files = FILES + (["scripts/cli_agent_job.py"] if update_runtime else [])
     changes = [] if source_ok else [(config, configure(text, source).encode("utf-8"))]
     for target in targets:
-        for name in FILES:
+        for name in files:
             dest = target / name
             data = (PLUGIN / name).read_bytes()
             if not dest.exists() or dest.read_bytes() != data:
@@ -90,8 +91,9 @@ def main() -> int:
                         default=Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")))
     parser.add_argument("--source", choices=SOURCES, default="github")
     parser.add_argument("--check", action="store_true", help="只核对安装来源和界面文件")
+    parser.add_argument("--update-runtime", action="store_true", help="同时更新运行器文件供新命令使用，已加载的服务和任务继续运行")
     args = parser.parse_args()
-    result = apply(args.codex_home.expanduser().resolve(), SOURCES[args.source], args.check)
+    result = apply(args.codex_home.expanduser().resolve(), SOURCES[args.source], args.check, args.update_runtime)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["ok"] else 1
 

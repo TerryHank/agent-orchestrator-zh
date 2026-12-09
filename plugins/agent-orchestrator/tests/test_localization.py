@@ -62,6 +62,12 @@ class LocalizationTests(unittest.TestCase):
             self.assertEqual(backup.read_text(), '<html lang="en">')
             self.assertTrue(installer.apply(home, installer.SOURCES['github'], check=True)['ok'])
             self.assertEqual(installer.apply(home, installer.SOURCES['github'])['changed_files'], 0)
+            upgraded = installer.apply(home, installer.SOURCES['github'], update_runtime=True)
+            self.assertEqual(runtime.read_bytes(), (PLUGIN / 'scripts/cli_agent_job.py').read_bytes())
+            self.assertEqual(state.read_bytes(), b'active job must survive')
+            saved_runtime = Path(upgraded['backup']) / target.relative_to(home) / 'scripts/cli_agent_job.py'
+            self.assertEqual(saved_runtime.read_bytes(), b'running runtime: do not replace')
+            self.assertTrue(installer.apply(home, installer.SOURCES['github'], check=True, update_runtime=True)['ok'])
 
 
 if __name__ == '__main__':

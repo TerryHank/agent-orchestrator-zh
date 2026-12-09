@@ -5,7 +5,44 @@
 - GitHub：<https://github.com/TerryHank/agent-orchestrator-zh>
 - Gitee：<https://gitee.com/TerryHank/agent-orchestrator-zh>
 - 基于 [Augani/agent-orchestrator](https://github.com/Augani/agent-orchestrator) 的 `8d9b897`，遵循 [MIT 许可证](LICENSE)，保留原作者及版权声明。
-- 原版文档：[README.upstream.md](README.upstream.md)。本分支版本：`0.7.1-zh.1`。
+- 原版文档：[README.upstream.md](README.upstream.md)。本分支版本：`0.7.2-zh.1`。
+
+## 自动分工与方向纠偏
+
+Codex 负责规划、拆分、最新决策、监控、纠偏和独立验收。编排器将有明确交付物的实现、调查、测试和文档任务交给已配置的其他 CLI；用户指定的 CLI、模型和推理参数优先。
+
+`dispatch` 读取现有 `agents.json` 的 `automatic_routing`，结合任务类型、当前负载、任务偏好及已验收记录选择执行器。不会扩大计划已有的执行池。初始偏好为 Qoder 处理后端/修复/迁移，agy 处理前端/性能/安全，WorkBuddy 处理文档/测试；这些是可调整的启发式，**不是能力排名或实测基准**。负载和足够样本的审查结果可以改变选择，Codex CLI 保留为执行备选。
+
+```powershell
+python plugins/agent-orchestrator/scripts/cli_agent_job.py dispatch --plan-id <计划ID> --checklist-item <条目ID> --workspace <工作目录> --task-file <任务契约.md> --json
+```
+
+需要查看分配理由时加 `--dry-run`，不会创建任务。`--owner coordinator` 将规划和最终审查留给 Codex，`--owner executor` 明确交给执行器；也可在任务契约中加入 `# Execution owner`。没有计划的单项任务可使用配置中已有的自动执行池。已存在的执行返回监控/审查动作，已完成条目不会重复派发。
+
+本机配置的 `automatic_routing` 采用以下结构；每个 CLI 的可执行程序和真实模型 ID 仍来自各自 profile：
+
+```json
+{"enabled": true, "clis": ["workbuddy", "qoder", "antigravity", "codex-cli"], "prefer_external": true, "fixed_effort": {"workbuddy": "max"}}
+```
+
+可用 `task_affinity` 覆盖初始任务偏好。agy 的模型 ID 如包含推理深度后缀，会随任务风险选择已有的 low/high/xhigh 条目；固定推理配置、显式选择、CLI 原参数、环境和上下文配置均予以保留。
+
+执行过程中，Codex 可发送最新纠偏，而无需重启任务：
+
+```powershell
+python plugins/agent-orchestrator/scripts/cli_agent_job.py steer <任务ID> --file <最新方向.md>
+```
+
+指令先进入 `queued`，在执行器下一次进度回报工具结果中投递；新版本覆盖未读旧版本，全部发送和投递事件留在本地。`status --json` 可查看投递状态，`plan-checkpoint` 给出答疑、审查、修复和监控动作。投递不是已执行证明，Codex 仍须检查后续行为；运行中的长工具调用不会被抢占中断。
+
+安装本版运行器供后续命令使用：
+
+```powershell
+python tools/install_zh.py --update-runtime
+python tools/install_zh.py --update-runtime --check
+```
+
+该选项备份并更新运行器文件，不终止已加载的服务或任务。17 项自动分发/纠偏测试使用隔离的本地 Python 程序验证完整启动、环境保留、结果待审查、负载切换、用户点名优先、任务不重复和最新纠偏投递；不把测试程序冒称为真实 CLI 模型验收。路由只读取任务元数据和审查记录，避免为每个候选模型反复解析完整输出日志。
 
 ## 汉化范围
 
@@ -35,7 +72,7 @@ python tools/install_zh.py --source gitee
 python tools/install_zh.py --source gitee --check
 ```
 
-脚本将 `~/.codex/config.toml` 中的 `marketplaces.agent-orchestrator` 指向中文版仓库，并刷新现有插件缓存及市场缓存的静态界面和 Skill。它不会替换运行器、重启服务、取消任务或更改任务记录。可用 `--codex-home` 指定其他 Codex 目录。
+脚本将 `~/.codex/config.toml` 中的 `marketplaces.agent-orchestrator` 指向中文版仓库，默认只刷新静态界面和 Skill。指定 `--update-runtime` 才备份并更新运行器文件；两种模式都不会重启服务、取消任务或更改任务记录。可用 `--codex-home` 指定其他 Codex 目录。
 
 旧文件备份至 `~/.codex/localization-backups/<时间>/`，不会写入源码仓库。页面刷新后即可看到中文。后续 Codex 刷新插件时从中文版来源取回代码及 Windows 兼容修复。首次安装仍需按 [上游文档](README.upstream.md) 在 Codex 中启用插件。
 
@@ -55,7 +92,7 @@ python tools/install_zh.py --check
 
 保留当前 Windows 安装已使用的修复：`msvcrt` 文件锁、Windows 进程存活查询、后台无窗口启动、取消时终止所属进程树，以及文件替换遇到短暂占用时重试。另修复锁竞争时先写锁定字节导致失败，以及无窗口问答子进程未显式传递标准流导致回答丢失。Linux/macOS 继续使用原有 POSIX 分支。
 
-现有服务只刷新静态文件和 Skill，不在运行中替换 Python 模块；新版运行器在后续正常安装及启动时使用。
+现有服务继续使用其已加载的 Python 模块。`--update-runtime` 更新磁盘上的运行器，供后续 CLI 命令使用，不强制重启已有进程。
 
 ## 验证
 

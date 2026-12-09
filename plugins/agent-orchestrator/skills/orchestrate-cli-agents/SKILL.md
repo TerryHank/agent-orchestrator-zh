@@ -5,6 +5,46 @@ description: Route durable coding plans between user-selected coordinator and ex
 
 # Orchestrate CLI Agents
 
+## 默认职责：Codex 指挥，编排器自动派工
+
+Codex 负责理解用户目标、规划拆分、维护最新决策、监控执行、及时纠偏和独立验收。
+有明确交付物的调查、代码修改、测试和文档任务，默认交给其他已配置的 CLI 执行。
+先读取实际 `agents.json` 的 `automatic_routing` 和已有计划执行池；它们是用户已有的选择，
+不要因下文的通用默认示例恢复用户已关闭的限制，或覆盖既有权限、上下文和固定推理设置。
+用户点名的 CLI、模型和推理深度优先；没有点名时由编排器选择，不再反复让用户选 CLI。
+
+为每个独立交付物写好现有格式的任务契约后，优先调用：
+
+```bash
+python <runner> dispatch --plan-id <plan-id> --checklist-item <item-id> \
+  --workspace <workspace> --task-file <packet.md> --json
+```
+
+`dispatch` 在原有执行池中按任务内容、当前 CLI 负载、已验收历史和任务偏好排序，
+自动固定本次 CLI、模型及推理参数，并通过原有 `launch` 启动。`--dry-run` 仅用于需要时
+查看理由，不是启动前的审批步骤。不要手工改写路由结果来扩大池或改变用户点名选择。
+已有执行实例返回 `monitor`，待审查返回 `review`；这些结果不应再次派发同一任务。
+
+规划、取舍、澄清和最终审查留给 Codex；可以在契约中写 `# Execution owner`，正文为
+`coordinator` 或 `executor`，或传 `--owner` 明确覆盖自动分类。执行失败时，Codex 定位
+缺陷并给出更精确的修复任务，再在既有规则内派发；不要一边指挥一边代写整项实现。
+
+监控以进度变化、问题、失败、完成和用户新更正为触发点。用户改变负责人、截止日期、
+范围或验收条件时，先更新计划中的最新事实，再发送纠偏：
+
+```bash
+python <runner> steer <job-id> --file <latest-direction.md>
+```
+
+纠偏显示为 `queued`，在执行器下一次 `channel.py event` 的工具结果中投递；执行器必须
+先读 `coordinator_guidance` 再继续下一步。最新版本覆盖尚未读取的旧纠偏，历史保留在事件中。
+这不是对运行中工具的抢占中断；紧急且已确认的范围偏离仍按既有取消/重新派发流程处理。
+不要将“已排队/已投递”声称为模型已照做，Codex 需继续检查后续事件、实际文件和测试。
+`plan-checkpoint` 的 `coordinator_actions` 提供答疑、审查、修复和监控方向。
+
+初始任务偏好是可解释的启发式，不能声称为实测能力排名。只有达到现有样本要求的
+已审查结果才影响历史评分；日志中的自称完成不等于验收通过。
+
 ## 中文版的安装来源与维护
 
 这是 TerryHank 的中文版分支，持久源码位于用户自己的工作目录，而非插件缓存。
@@ -13,7 +53,8 @@ Gitee 镜像为 `https://gitee.com/TerryHank/agent-orchestrator-zh.git`。
 更新时从中文版仓库获取代码；合并上游后保留 `web/` 的中文界面、`lang="zh-CN"`
 和 Windows 兼容修复，并运行仓库的本地化测试。不要用上游英文文件覆盖中文版。
 只修改缓存或在浏览器中临时翻译不能固化汉化。需要修复安装来源时，使用仓库根目录的
-`tools/install_zh.py`；更新后可重复运行，它只更新中文静态界面，不重启服务或任务。
+`tools/install_zh.py`；默认刷新界面和 Skill，新功能可加 `--update-runtime` 更新磁盘运行器。
+两种方式都不重启服务或任务。
 Windows 上应使用可用的 Python 3 可执行文件，不要假定存在 `python3` 命令。
 
 
