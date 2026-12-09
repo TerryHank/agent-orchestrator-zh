@@ -153,9 +153,10 @@ class CliAgentJobTests(unittest.TestCase):
             task.write_text("wait for clarification\n", encoding="utf-8")
             helper = root / "asker.py"
             helper.write_text(
-                "import pathlib,subprocess,sys\n"
+                "import pathlib,shlex,subprocess,sys\n"
                 "prompt = pathlib.Path(sys.argv[1]).read_text()\n"
-                "channel = prompt.split('python3 ', 1)[1].split(' event', 1)[0]\n"
+                "command = next(line for line in prompt.splitlines() if ' event --phase ' in line)\n"
+                "channel = shlex.split(command)[1]\n"
                 "result = subprocess.run([sys.executable, channel, 'ask', '--question', 'Which mode?', '--wait-seconds', '10'], capture_output=True, text=True)\n"
                 "print(result.stdout.strip())\n"
                 "raise SystemExit(result.returncode)\n",

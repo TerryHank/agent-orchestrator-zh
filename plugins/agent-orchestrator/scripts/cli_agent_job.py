@@ -886,7 +886,11 @@ if len(sys.argv) < 2 or sys.argv[1] not in {{"ask", "event"}}:
     raise SystemExit("usage: channel.py <ask|event> [arguments]")
 if os.name == "nt":
     import subprocess
-    raise SystemExit(subprocess.run([sys.executable, RUNNER, sys.argv[1], JOB_ID, *sys.argv[2:]], creationflags=subprocess.CREATE_NO_WINDOW).returncode)
+    raise SystemExit(subprocess.run(
+        [sys.executable, RUNNER, sys.argv[1], JOB_ID, *sys.argv[2:]],
+        stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    ).returncode)
 os.execv(sys.executable, [sys.executable, RUNNER, sys.argv[1], JOB_ID, *sys.argv[2:]])
 """
     wrapper.write_text(content, encoding="utf-8")
