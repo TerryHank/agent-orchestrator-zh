@@ -5,7 +5,24 @@
 - GitHub：<https://github.com/TerryHank/agent-orchestrator-zh>
 - Gitee：<https://gitee.com/TerryHank/agent-orchestrator-zh>
 - 基于 [Augani/agent-orchestrator](https://github.com/Augani/agent-orchestrator) 的 `8d9b897`，遵循 [MIT 许可证](LICENSE)，保留原作者及版权声明。
-- 原版文档：[README.upstream.md](README.upstream.md)。本分支版本：`0.7.2-zh.1`。
+- 原版文档：[README.upstream.md](README.upstream.md)。本分支版本：`0.7.3-zh.1`。
+
+## 待答问题由用户人工回复
+
+默认 `question_owner=user`：Codex 收集并带回 CLI 和项目待答问题，由用户人工回答；收到答案后按问题 ID 回传，不擅自替用户选答案。原有工作目录偏好和其他设置保留。
+
+```powershell
+python plugins/agent-orchestrator/scripts/cli_agent_job.py preferences --question-owner user --json
+python plugins/agent-orchestrator/scripts/cli_agent_job.py inbox --plan-id <计划ID> --json
+```
+
+收件箱包含问题正文、来源、稳定的 `inbox_id` 及 `reply_route`。协调器将问题提交到当前聊天，用户回答后再使用现有 `answer` / `answer-feedback` 命令按 ID 回传。等待一个执行器的 `wait` 也会返回同计划其他执行器的待答内容和 `relay_to_user` 动作，避免只在网页上留下“待回答”标记。
+
+```powershell
+python plugins/agent-orchestrator/scripts/cli_agent_job.py inbox --wait-for-input --timeout-seconds 45 --json
+```
+
+回传依赖 Codex 正在监控/等待；当前不包含在 Codex 完全闲置时自动唤醒会话的后台服务。`--include-expired` 仅用于查看超时旧问题，`accepts_reply=false` 的问题不会被自动重开或冒称为仍在等待。7 项隔离测试覆盖收集不代答、人工答复准确回传、跨执行器提醒、计划隔离和旧问题处理。
 
 ## 自动分工与方向纠偏
 
@@ -72,7 +89,7 @@ python tools/install_zh.py --source gitee
 python tools/install_zh.py --source gitee --check
 ```
 
-脚本将 `~/.codex/config.toml` 中的 `marketplaces.agent-orchestrator` 指向中文版仓库，默认只刷新静态界面和 Skill。指定 `--update-runtime` 才备份并更新运行器文件；两种模式都不会重启服务、取消任务或更改任务记录。可用 `--codex-home` 指定其他 Codex 目录。
+脚本将 `~/.codex/config.toml` 中的 `marketplaces.agent-orchestrator` 指向中文版仓库，默认只刷新静态界面和 Skill。指定 `--update-runtime` 才备份并更新运行器文件；两种模式都不会重启服务、取消任务或更改任务记录。保留内容相同的 Git CRLF/LF 文本，避免仅因换行格式让缓存仓库显示为已修改。可用 `--codex-home` 指定其他 Codex 目录。
 
 旧文件备份至 `~/.codex/localization-backups/<时间>/`，不会写入源码仓库。页面刷新后即可看到中文。后续 Codex 刷新插件时从中文版来源取回代码及 Windows 兼容修复。首次安装仍需按 [上游文档](README.upstream.md) 在 Codex 中启用插件。
 

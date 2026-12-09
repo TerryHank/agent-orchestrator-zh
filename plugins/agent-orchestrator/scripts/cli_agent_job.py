@@ -522,12 +522,12 @@ def preferences_path() -> Path:
 def load_preferences() -> dict[str, str]:
     path = preferences_path()
     if not path.is_file():
-        return {"workspace_mode": "worktree"}
+        return {"workspace_mode": "worktree", "question_owner": "user"}
     value = read_json(path)
     mode = value.get("workspace_mode")
     if mode not in WORKSPACE_MODES:
         raise RunnerError("preferences.json has an invalid workspace_mode")
-    return {"workspace_mode": mode}
+    return {**value, "workspace_mode": mode, "question_owner": value.get("question_owner", "user")}
 
 
 def save_preferences(preferences: dict[str, str]) -> None:
@@ -645,6 +645,59 @@ def pending_questions(path: Path) -> list[dict[str, Any]]:
         for question in read_questions(path)
         if question.get("state") == "pending"
     ]
+
+
+def pending_inputs(*, plan_id: str | None = None, workspace: str | None = None,
+                   include_expired: bool = False) -> list[dict[str, Any]]:
+    """Collect human questions without executing agents or answering any record."""
+    items = []
+
+    def matches(record):
+        return (not plan_id or record.get("plan_id") == plan_id) and (
+            not workspace or record.get("workspace") == workspace
+        )
+
+    for path in sorted(jobs_dir().glob("*")):
+        if not (path / "meta.json").is_file():
+            continue
+        try:
+            meta = read_json(path / "meta.json")
+        except RunnerError:
+            continue
+        if not matches(meta):
+            continue
+        for question in read_questions(path):
+            state = question.get("state")
+            if state != "pending" and not (include_expired and state == "expired"):
+                continue
+            items.append({
+                **question, "inbox_id": f"worker:{path.name}:{question['id']}",
+                "source": "worker", "job_id": path.name, "cli": meta.get("cli", meta.get("agent")),
+                "role": meta.get("role"), "plan_id": meta.get("plan_id"),
+                "question_owner": "user", "accepts_reply": state == "pending",
+                "reply_route": {"command": "answer", "job_id": path.name, "question_id": question["id"]},
+            })
+    for record in read_feedback():
+        if record.get("state") != "pending" or not matches(record):
+            continue
+        items.append({**record, "inbox_id": f"project:{record['id']}", "source": "orchestrator",
+                      "question_owner": "user", "accepts_reply": True,
+                      "reply_route": {"command": "answer-feedback", "feedback_id": record["id"]}})
+    return sorted(items, key=lambda item: (item.get("created_at") or "", item["inbox_id"]))
+
+
+def command_inbox(args: argparse.Namespace) -> int:
+    workspace = str(Path(args.workspace).expanduser().resolve()) if args.workspace else None
+    deadline = time.monotonic() + args.timeout_seconds
+    while True:
+        items = pending_inputs(plan_id=args.plan_id, workspace=workspace, include_expired=args.include_expired)
+        if items or not args.wait_for_input or time.monotonic() >= deadline:
+            print(json.dumps({"question_owner": load_preferences()["question_owner"],
+                              "auto_answer": False, "count": len(items), "items": items,
+                              "relay_instruction": "将待答问题带回当前聊天，由用户人工回答；收到答复后按 inbox_id 对应回传，不代答。"},
+                             ensure_ascii=False, indent=2))
+            return 0
+        time.sleep(min(1, max(0.05, deadline - time.monotonic())))
 
 
 @contextmanager
@@ -1986,13 +2039,18 @@ def command_create_plan(args: argparse.Namespace) -> int:
 
 def command_preferences(args: argparse.Namespace) -> int:
     preferences = load_preferences()
-    if args.workspace_mode:
-        preferences["workspace_mode"] = args.workspace_mode
+    changed = False
+    for key in ("workspace_mode", "question_owner"):
+        if getattr(args, key, None):
+            preferences[key] = getattr(args, key)
+            changed = True
+    if changed:
         save_preferences(preferences)
     if args.json:
         print(json.dumps(preferences, indent=2, sort_keys=True))
     else:
         print(f"workspace_mode: {preferences['workspace_mode']}")
+        print(f"question_owner: {preferences['question_owner']}")
     return 0
 
 
@@ -2110,6 +2168,8 @@ def command_plan_checkpoint(args: argparse.Namespace) -> int:
             or job.get("attention_required")
         ],
         "pending_feedback": pending,
+        "question_owner": load_preferences()["question_owner"],
+        "pending_inputs": pending_inputs(plan_id=args.plan_id),
         "usage_summary": usage or None,
         "continuation_contract": (
             "Resume from this checkpoint and the named plan item; do not replay raw logs or the "
@@ -2117,7 +2177,7 @@ def command_plan_checkpoint(args: argparse.Namespace) -> int:
         ),
         "coordinator_actions": [
             {"job_id": job["job_id"], "action": (
-                "answer" if job.get("attention_required") else
+                ("relay_to_user" if load_preferences()["question_owner"] == "user" else "answer") if job.get("attention_required") else
                 "review" if job.get("acceptance_state") == "awaiting_review" else
                 "repair" if job.get("execution_state") in {"failed", "timed_out", "lost", "scope_violated"}
                 or job.get("acceptance_state") in {"repair_required", "rejected"} else "monitor"
@@ -2445,7 +2505,7 @@ def dispatch_decision(args: argparse.Namespace) -> tuple[dict[str, Any], dict[st
         "execution_owner": "codex" if owner == "coordinator" else "cli",
         "action": "coordinate" if owner == "coordinator" else "delegate",
         "task_type": task_type,
-        "coordinator_responsibilities": ["规划和拆分", "方向纠偏", "回答执行问题", "独立审查和验收"],
+        "coordinator_responsibilities": ["规划和拆分", "方向纠偏", "转交待答问题并回传用户答复", "独立审查和验收"],
         "reason": "规划、决策与最终审查由 Codex 负责" if owner == "coordinator" else "有明确交付物的执行任务交给 CLI",
     }
     if owner == "coordinator":
@@ -3618,6 +3678,14 @@ def command_wait(args: argparse.Namespace) -> int:
     deadline = time.monotonic() + args.timeout_seconds
     while True:
         status = get_status(path)
+        if load_preferences()["question_owner"] == "user":
+            questions = pending_inputs(plan_id=status.get("plan_id"),
+                                       workspace=None if status.get("plan_id") else status.get("workspace"))
+            if questions:
+                status.update(question_owner="user", pending_inputs=questions,
+                              coordinator_action="relay_to_user")
+                print_value(status, args.json)
+                return 3
         if status["state"] == "needs_input":
             print_value(status, args.json)
             return 3
@@ -4241,6 +4309,7 @@ def build_parser() -> argparse.ArgumentParser:
         "preferences", help="Read or save persistent orchestration preferences"
     )
     preferences.add_argument("--workspace-mode", choices=WORKSPACE_MODES)
+    preferences.add_argument("--question-owner", choices=("user", "coordinator"))
     preferences.add_argument("--json", action="store_true")
     preferences.set_defaults(func=command_preferences)
 
@@ -4368,6 +4437,15 @@ def build_parser() -> argparse.ArgumentParser:
     executor_options.add_argument("--checklist-item", required=True)
     executor_options.add_argument("--json", action="store_true")
     executor_options.set_defaults(func=command_executor_options)
+
+    inbox = subparsers.add_parser("inbox", help="Collect CLI and project questions for human replies")
+    inbox.add_argument("--plan-id")
+    inbox.add_argument("--workspace")
+    inbox.add_argument("--include-expired", action="store_true")
+    inbox.add_argument("--wait-for-input", action="store_true")
+    inbox.add_argument("--timeout-seconds", type=float, default=45)
+    inbox.add_argument("--json", action="store_true")
+    inbox.set_defaults(func=command_inbox)
 
     launch = subparsers.add_parser("launch", help="Launch a detached agent job")
     launch.add_argument("--cli", "--agent", dest="cli")

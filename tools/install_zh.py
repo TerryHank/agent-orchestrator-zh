@@ -66,7 +66,8 @@ def apply(home: Path, source: str, check: bool = False, update_runtime: bool = F
         for name in files:
             dest = target / name
             data = (PLUGIN / name).read_bytes()
-            if not dest.exists() or dest.read_bytes() != data:
+            before = dest.read_bytes() if dest.exists() else None
+            if before is None or before.replace(b"\r\n", b"\n") != data.replace(b"\r\n", b"\n"):
                 changes.append((dest, data))
     if check:
         return {"ok": not changes, "source": source, "installed_copies": len(targets),

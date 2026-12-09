@@ -5,6 +5,33 @@ description: Route durable coding plans between user-selected coordinator and ex
 
 # Orchestrate CLI Agents
 
+## 待答问题一律转给用户人工回答
+
+本用户要求：所有已提出的 CLI/项目待答问题都由 Codex 带回当前聊天，由用户人工回答。
+Codex 只收集、解释必要背景、转发及回传答复，不根据上下文擅自代答，也不替用户选择选项。
+这条规则优先于下文允许协调器自行回答执行细节的通用示例。
+
+开始/恢复监控、收到进度变化、等待返回 3 时，检查当前计划的问题收件箱：
+
+```bash
+python <runner> inbox --plan-id <plan-id> --json
+```
+
+无需计划过滤时可省略 `--plan-id`。将 `items` 中每个尚未转发的问题带回当前聊天，
+包括来源 CLI/角色、问题正文和必要背景；记录 `inbox_id` 对应关系。在支持时使用聊天的
+用户输入工具收集回答，多个问题可合并呈现，但不可混淆问题和选项。用户未答时保持等待，
+不编造答案，不把同一个问题在每次轮询中重复提问。
+
+收到用户答复后，按照该项 `reply_route` 使用现有 `answer` 或 `answer-feedback` 命令回传，
+保留用户原意与选择。不要只把答案写在聊天里而漏掉 CLI 回传；读取保存结果确认已回答。
+已回答/关闭的问题不可重复回传。`accepts_reply=false` 表示旧问题已过期，只能说明历史情况，
+不能当成当前仍等待的请求；若仍需执行，由协调器按当前任务状态重新发起问题。
+
+`wait` 在等待一个任务时也会发现同计划其他任务的问题，并返回 `pending_inputs` 和
+`coordinator_action=relay_to_user`。也可用 `inbox --wait-for-input --timeout-seconds 45 --json`
+等待任一新问题。等待工具返回内容后必须转给用户，不要只说“面板里有待回答问题”。
+这是协调器监控中的回传流程，不是能够在 Codex 完全闲置时自动唤醒会话的后台服务。
+
 ## 默认职责：Codex 指挥，编排器自动派工
 
 Codex 负责理解用户目标、规划拆分、维护最新决策、监控执行、及时纠偏和独立验收。

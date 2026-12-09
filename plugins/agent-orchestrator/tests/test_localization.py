@@ -41,6 +41,19 @@ class LocalizationTests(unittest.TestCase):
         self.assertEqual(installer.configure(updated, source), updated)
         self.assertIn('# keep\r\nmodel = "test"', updated)
 
+    def test_git_checkout_line_endings_are_preserved_when_content_matches(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            (home / 'config.toml').write_text(installer.configure('', installer.SOURCES['github']), encoding='utf-8')
+            target = home / '.tmp/marketplaces/agent-orchestrator/plugins/agent-orchestrator'
+            for name in installer.FILES:
+                path = target / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((PLUGIN / name).read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
+            self.assertTrue(installer.apply(home, installer.SOURCES['github'], check=True)['ok'])
+            self.assertEqual(installer.apply(home, installer.SOURCES['github'])['changed_files'], 0)
+            self.assertIn(b'\r\n', (target / 'web/index.html').read_bytes())
+
     def test_apply_is_idempotent_preserves_runtime_and_backs_up(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
