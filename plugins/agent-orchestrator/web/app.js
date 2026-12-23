@@ -60,6 +60,10 @@
     "rejected": "未通过",
     "unreviewed": "未审核",
     "not_required": "无需审核",
+    "required": "待审核",
+    "not_ready": "尚未进入审核",
+    "not_accepted": "尚未验收",
+    "repair_required": "需修复",
     "planning": "规划",
     "analysis": "分析",
     "discovery": "调查",
@@ -100,7 +104,11 @@
   }
   function tone(item) { return item.attention_required ? 'amber' : item.active ? 'blue' : item.state === 'accepted' || item.completed ? 'green' : 'neutral'; }
   function dot(color) { const el = node('span', null, `dot ${color}`); el.setAttribute('aria-hidden', 'true'); return el; }
-  function statusLabel(job) { return ({ needs_input: '待回答', awaiting_review: '待审核', accepted: '已验收', running: '运行中', lost: '已断开' })[job.state] || label(job.state); }
+  function statusLabel(job) {
+    const text = ({ needs_input: '待回答', awaiting_review: '待审核', accepted: '已验收', running: '运行中', lost: '已断开' })[job.state] || label(job.state);
+    return job.resolved_by_job_id ? `${text}（后续已解决）` : text;
+  }
+  const reviewLabel = job => `${label(job.review_state)}${job.resolved_by_job_id ? '（历史记录）' : ''}`;
   function agentName(job) { return job.cli_agent || job.model || job.cli || job.job_id; }
   function metric(title, value, detail) {
     const el = node('div', null, 'metric');
@@ -209,7 +217,7 @@
       button.querySelector('.dot').className = `dot ${tone(j)}`;
       button.querySelector('span:last-child').textContent = agentName(j);
       cells[0].querySelector('small').textContent = j.role || '执行智能体';
-      const values = [[j.cli || '已配置的 CLI', j.model || '已配置的模型'], [j.current_work || '暂无进度消息', `${count(j.changed_files)} 个文件 · 用量${j.usage ? '已报告' : '暂无数据'}`], [label(j.phase), j.recent_message ? '执行进度更新' : '等待更新'], [elapsed(j.elapsed_seconds), ''], [statusLabel(j), `审核：${label(j.review_state)}`]];
+      const values = [[j.cli || '已配置的 CLI', j.model || '已配置的模型'], [j.current_work || '暂无进度消息', `${count(j.changed_files)} 个文件 · 用量${j.usage ? '已报告' : '暂无数据'}`], [label(j.phase), j.recent_message ? '执行进度更新' : '等待更新'], [elapsed(j.elapsed_seconds), ''], [statusLabel(j), `审核：${reviewLabel(j)}`]];
       values.forEach(([primary, secondary], i) => { cells[i + 1].firstChild.textContent = primary; cells[i + 1].lastChild.textContent = secondary; });
       cells[5].firstChild.prepend(dot(tone(j)));
     });
@@ -329,7 +337,7 @@
       renderTimeline(j.events);
       const filePanel = $('files'); filePanel.replaceChildren(node('p', j.files === null ? '无法获取此工作区的文件变更。' : `${j.files.length} 个文件相对于记录的基线发生变更。`));
       if (j.files?.length) { const list = node('ul'); j.files.forEach(file => list.append(node('li', file))); filePanel.append(list); }
-      const tests = $('tests'); tests.replaceChildren(node('p', `审核：${label(j.review_state)}`));
+      const tests = $('tests'); tests.replaceChildren(node('p', `审核：${reviewLabel(j)}`));
       const evidence = j.review?.tests || [];
       if (evidence.length) { const list = node('ul'); evidence.forEach(test => list.append(node('li', test))); tests.append(list, node('p', `记录人：${j.review.reviewer} · ${when(j.review.reviewed_at)}`, 'muted')); }
       else tests.append(node('p', '尚未记录独立测试证据，测试数量不会从日志推测。', 'muted'));

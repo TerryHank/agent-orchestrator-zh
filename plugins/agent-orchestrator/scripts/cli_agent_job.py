@@ -1210,6 +1210,15 @@ def load_automatic_routing(custom_path: Path) -> dict[str, Any]:
     return value if isinstance(value, dict) and value.get("enabled") else {}
 
 
+def strict_cli_priority_order(
+    routing: dict[str, Any] | None,
+) -> dict[str, int] | None:
+    """Return configured CLI positions when strict priority is opted in."""
+    if not routing or not routing.get("strict_cli_priority"):
+        return None
+    return {cli: position for position, cli in enumerate(routing.get("clis", []))}
+
+
 def active_executor_counts() -> dict[str, int]:
     counts: dict[str, int] = {}
     for path in jobs_dir().glob("*"):
@@ -1478,7 +1487,7 @@ def local_executor_outcomes(
 
 def rank_executor_candidates(
     candidates: list[dict[str, Any]], strategy: str, risk: str, task_type: str,
-    *, approved_pool: bool = False,
+    *, approved_pool: bool = False, cli_priority: dict[str, int] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     evidence = load_model_evidence()
     ranked: list[dict[str, Any]] = []
@@ -1529,9 +1538,20 @@ def rank_executor_candidates(
             risk=risk,
         )
         ranked.append(entry)
-    ranked.sort(
-        key=lambda item: (-item["routing_score"], item["cli"], item.get("model") or "")
-    )
+    if cli_priority is None:
+        ranked.sort(
+            key=lambda item: (-item["routing_score"], item["cli"], item.get("model") or "")
+        )
+    else:
+        unconfigured = len(cli_priority)
+        ranked.sort(
+            key=lambda item: (
+                cli_priority.get(item["cli"], unconfigured),
+                -item["routing_score"],
+                item["cli"],
+                item.get("model") or "",
+            )
+        )
     for index, entry in enumerate(ranked, 1):
         entry["rank"] = index
         entry["selection_reason"] = (
@@ -1599,7 +1619,8 @@ def automatic_executor_policy(
         candidates = configured_executor_candidates(routing, profiles, strategy, risk)
         authorization_source = "configured_automatic_routing"
     allowed, routing_evidence = rank_executor_candidates(
-        candidates, strategy, risk, task_type
+        candidates, strategy, risk, task_type,
+        cli_priority=strict_cli_priority_order(routing),
     )
     if not allowed:
         raise RunnerError(
@@ -2110,6 +2131,40 @@ def add_usage_totals(target: dict[str, float], usage: Any) -> bool:
     return found
 
 
+def resolving_job_id(
+    status: dict[str, Any], plan: dict[str, Any] | None = None
+) -> str | None:
+    """Identify an accepted repair without rewriting the original attempt's history."""
+    failed = status.get("execution_state") in {
+        "failed", "timed_out", "lost", "scope_violated", "cancelled"
+    } or status.get("acceptance_state") in {"repair_required", "rejected"}
+    if not failed or not status.get("plan_id") or not status.get("checklist_item"):
+        return None
+    try:
+        if plan is None:
+            _, plan = read_plan(status["plan_id"])
+        item = next((item for item in plan.get("items", [])
+                     if item.get("id") == status["checklist_item"]), None)
+        if not item or item.get("state") != "done":
+            return None
+        attempts = item.get("job_ids", [])
+        if status["job_id"] not in attempts:
+            return None
+        for job_id in reversed(attempts[attempts.index(status["job_id"]) + 1:]):
+            try:
+                successor = get_status(job_dir(job_id), details=False)
+            except RunnerError:
+                continue
+            if (successor.get("execution_state") == "succeeded"
+                    and successor.get("acceptance_state") == "accepted"
+                    and successor.get("plan_id") == status["plan_id"]
+                    and successor.get("checklist_item") == status["checklist_item"]):
+                return job_id
+    except RunnerError:
+        pass
+    return None
+
+
 def compact_job_status(status: dict[str, Any]) -> dict[str, Any]:
     result = {
         key: status.get(key)
@@ -2125,6 +2180,7 @@ def compact_job_status(status: dict[str, Any]) -> dict[str, Any]:
             "attention_required",
             "created_at",
             "finished_at",
+            "resolved_by_job_id",
         )
     }
     if status.get("coordinator_guidance"):
@@ -2143,6 +2199,7 @@ def command_plan_checkpoint(args: argparse.Namespace) -> int:
                 status = get_status(job_dir(job_id))
             except RunnerError:
                 continue
+            status["resolved_by_job_id"] = resolving_job_id(status, plan)
             jobs.append(compact_job_status(status))
             add_usage_totals(usage, status.get("usage_summary"))
     pending = [
@@ -2169,6 +2226,7 @@ def command_plan_checkpoint(args: argparse.Namespace) -> int:
             for item in plan.get("items", [])
             if item.get("state") == "done"
         ],
+        "resolved_jobs": [job for job in jobs if job.get("resolved_by_job_id")],
         "active_or_unreviewed_jobs": [
             job
             for job in jobs
@@ -2192,6 +2250,7 @@ def command_plan_checkpoint(args: argparse.Namespace) -> int:
                 or job.get("acceptance_state") in {"repair_required", "rejected"} else "monitor"
             )}
             for job in jobs if job.get("acceptance_state") != "accepted"
+            and not job.get("resolved_by_job_id")
         ],
     }
     print(
@@ -2291,6 +2350,7 @@ def command_metrics(args: argparse.Namespace) -> int:
 
 def command_recommend_executors(args: argparse.Namespace) -> int:
     profiles = load_profiles(config_path(args.config))
+    routing: dict[str, Any] = {}
     candidates: list[dict[str, Any]] = []
     excluded: list[dict[str, str]] = []
     requested = [(value, False) for value in args.candidate] + [
@@ -2353,7 +2413,8 @@ def command_recommend_executors(args: argparse.Namespace) -> int:
         if routing:
             candidates = configured_executor_candidates(routing, profiles, args.strategy, args.risk)
     ranked, evidence = rank_executor_candidates(
-        candidates, args.strategy, args.risk, args.task_type
+        candidates, args.strategy, args.risk, args.task_type,
+        cli_priority=strict_cli_priority_order(routing),
     )
     if not ranked:
         raise RunnerError(
@@ -2541,13 +2602,13 @@ def dispatch_decision(args: argparse.Namespace) -> tuple[dict[str, Any], dict[st
     risk = args.risk or goal.get("risk", "medium")
     strategy = args.strategy or (args.route if args.route in STRATEGIES else None) or goal.get("strategy", "cost-first")
     profiles = load_profiles(config_path(args.config))
+    routing = load_automatic_routing(config_path(args.config))
     if plan:
         policy = plan.get("executor_policy") or {}
     elif args.approved_executor or args.approved_expensive_executor:
         policy = executor_policy(args.approved_executor, args.approved_expensive_executor)
     else:
-        policy = automatic_executor_policy(strategy, risk, profiles, task_type,
-                                           load_automatic_routing(config_path(args.config)))
+        policy = automatic_executor_policy(strategy, risk, profiles, task_type, routing)
     candidates = list(policy.get("allowed", []))
     if plan and not (args.cli or args.model):
         candidates = [entry for entry in candidates if entry in options["untried"]]
@@ -2574,7 +2635,10 @@ def dispatch_decision(args: argparse.Namespace) -> tuple[dict[str, Any], dict[st
         eligible.append({**entry, "task_affinity": entry.get("task_affinity", list(CLI_TASK_AFFINITY.get(cli, ()))),
                          "active_jobs": active.get(cli, 0), "prefer_external": not bool(args.cli or args.model),
                          "adaptive_effort_match": (model or "").endswith("-" + {"low": "low", "medium": "high", "high": "xhigh"}[risk])})
-    ranked, _ = rank_executor_candidates(eligible, strategy, risk, task_type, approved_pool=True)
+    ranked, _ = rank_executor_candidates(
+        eligible, strategy, risk, task_type, approved_pool=True,
+        cli_priority=strict_cli_priority_order(routing),
+    )
     if not ranked:
         raise RunnerError("No installed executor matches the existing approved pool and explicit selection")
     decision.update(recommended=ranked[0], alternatives=ranked[1:], excluded=excluded,

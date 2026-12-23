@@ -167,6 +167,7 @@ class DashboardState:
         state = status.get("state")
         if state == "succeeded":
             state = status.get("acceptance_state", "awaiting_review")
+        resolved_by = jobs.resolving_job_id(status)
         questions = [
             {
                 **{
@@ -196,6 +197,7 @@ class DashboardState:
             "state": state,
             "execution_state": status.get("execution_state"),
             "review_state": status.get("review_state"),
+            "resolved_by_job_id": resolved_by,
             "phase": status.get("current_phase"),
             "elapsed_seconds": jobs.elapsed_seconds(status),
             "created_at": status.get("created_at"),
@@ -211,8 +213,8 @@ class DashboardState:
             "pending_questions": questions,
             "active": status.get("execution_state") in ACTIVE,
             "attention_required": bool(questions)
-            or state in FAILURE
-            or state in {"awaiting_review", "repair_required", "rejected"},
+            or (not resolved_by and (state in FAILURE
+                or state in {"awaiting_review", "repair_required", "rejected"})),
         }
         return row, {
             "status": status,
@@ -297,6 +299,7 @@ class DashboardState:
             project["attention_count"] = project["question_count"]
             project["review_queue"] = sum(
                 row["state"] in {"awaiting_review", "repair_required", "rejected"}
+                and not row.get("resolved_by_job_id")
                 for row in rows
             )
             project["failed"] = sum(row["state"] in FAILURE for row in rows)

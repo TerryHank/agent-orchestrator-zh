@@ -54,6 +54,10 @@ class DispatchTests(unittest.TestCase):
         return jobs.build_parser().parse_args(["dispatch", "--workspace", str(self.workspace),
             "--task-file", str(self.task), "--config", str(self.config), "--no-notify", "--json", *extra])
 
+    def recommend_args(self, *extra):
+        return jobs.build_parser().parse_args(["recommend-executors", "--config", str(self.config),
+            "--task-type", "backend", "--json", *extra])
+
     def run_command(self, args):
         stream = io.StringIO()
         with redirect_stdout(stream):
@@ -71,6 +75,16 @@ class DispatchTests(unittest.TestCase):
             "goal": {"strategy": "cost-first", "risk": "medium"},
             "executor_policy": {"allowed": allowed or self.policy()["allowed"]}, "items": items})
         return path / "plan.json"
+
+    def enable_strict_priority(self):
+        self.document["automatic_routing"]["strict_cli_priority"] = True
+        self.config.write_text(json.dumps(self.document), encoding="utf-8")
+
+    @staticmethod
+    def outcomes(acceptance_rate):
+        summary = {"attempts": 5, "reviewed": 5, "accepted": int(acceptance_rate * 5),
+                   "reviewed_acceptance_rate": acceptance_rate, "execution_failure_rate": 0.0}
+        return {"task": dict(summary), "overall": dict(summary)}
 
     def test_profiles_preserve_existing_env_and_context_configuration(self):
         raw = dict(self.document["agents"]["codex-cli"], context_policy="codex_catalog_max",
@@ -98,6 +112,90 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.policy()["allowed"][0]["cli"], "qoder")
         with patch.object(jobs, "active_executor_counts", return_value={"qoder": 3}):
             self.assertEqual(self.policy()["allowed"][0]["cli"], "workbuddy")
+
+    def test_strict_priority_recommends_configured_cli_order(self):
+        self.enable_strict_priority()
+        configured = ["workbuddy", "qoder", "antigravity", "codex-cli"]
+        for kind in ("backend", "frontend", "documentation"):
+            with self.subTest(kind=kind):
+                allowed = self.policy(kind)["allowed"]
+                self.assertEqual(list(dict.fromkeys(entry["cli"] for entry in allowed)), configured)
+        workbuddy = next(entry for entry in self.policy()["allowed"] if entry["cli"] == "workbuddy")
+        self.assertEqual(workbuddy["reasoning_effort"], "max")
+
+    def test_strict_priority_outranks_affinity_busy_first_cli_and_better_rival_history(self):
+        self.enable_strict_priority()
+
+        def history(cli, model, task_type):
+            return self.outcomes(1.0 if cli == "qoder" else 0.0)
+
+        with patch.object(jobs, "active_executor_counts", return_value={"workbuddy": 3}), \
+                patch.object(jobs, "local_executor_outcomes", side_effect=history):
+            allowed = self.policy()["allowed"]
+        self.assertEqual(allowed[0]["cli"], "workbuddy")
+        self.assertEqual(allowed[0]["active_jobs"], 3)
+
+    def test_strict_priority_orders_dispatch_by_configured_clis(self):
+        self.enable_strict_priority()
+        result = self.run_command(self.args("--dry-run"))
+        self.assertEqual(result["recommended"]["cli"], "workbuddy")
+        self.assertEqual(list(dict.fromkeys(entry["cli"] for entry in result["alternatives"])),
+                         ["qoder", "antigravity", "codex-cli"])
+
+    def test_strict_priority_orders_recommend_executors(self):
+        self.enable_strict_priority()
+        result = self.run_command(self.recommend_args())
+        self.assertEqual(list(dict.fromkeys(entry["cli"] for entry in result["recommended"])),
+                         ["workbuddy", "qoder", "antigravity", "codex-cli"])
+
+    def test_strict_priority_applies_current_order_to_a_locked_pool_without_metadata(self):
+        self.enable_strict_priority()
+        allowed = [{"cli": "qoder", "model": "Efficient", "display": "qoder=Efficient"},
+                   {"cli": "workbuddy", "model": "fixture-free", "display": "workbuddy=fixture-free"}]
+        self.save_plan([{"id": "item-001", "state": "pending", "job_ids": []}], allowed)
+        result = self.run_command(self.args("--plan-id", "fixture-plan", "--checklist-item", "item-001", "--dry-run"))
+        self.assertEqual(result["recommended"]["cli"], "workbuddy")
+
+    def test_strict_priority_falls_back_after_first_cli_failure(self):
+        self.enable_strict_priority()
+        allowed = [{"cli": "workbuddy", "model": "fixture-free", "display": "workbuddy=fixture-free"},
+                   {"cli": "qoder", "model": "Efficient", "display": "qoder=Efficient"}]
+        self.save_plan([{"id": "item-001", "state": "in_progress", "job_ids": ["owned-failed"]}], allowed)
+        path = jobs.job_dir("owned-failed", must_exist=False)
+        path.mkdir(parents=True)
+        jobs.write_json(path / "meta.json", {"job_id": "owned-failed", "cli": "workbuddy", "model": "fixture-free"})
+        jobs.write_json(path / "result.json", {"state": "failed"})
+        result = self.run_command(self.args("--plan-id", "fixture-plan", "--checklist-item", "item-001", "--dry-run"))
+        self.assertEqual(result["recommended"]["cli"], "qoder")
+
+    def test_strict_priority_skips_an_unavailable_first_cli_in_a_locked_pool(self):
+        self.enable_strict_priority()
+        allowed = [{"cli": "workbuddy", "model": "fixture-free", "display": "workbuddy=fixture-free"},
+                   {"cli": "qoder", "model": "Efficient", "display": "qoder=Efficient"}]
+        self.save_plan([{"id": "item-001", "state": "pending", "job_ids": []}], allowed)
+        original = jobs.resolve_profile_executable
+
+        def resolve(profile):
+            if profile.get("models") == ["fixture-free"]:
+                return "fixture-workbuddy", None
+            return original(profile)
+
+        with patch.object(jobs, "resolve_profile_executable", side_effect=resolve):
+            result = self.run_command(self.args("--plan-id", "fixture-plan", "--checklist-item", "item-001", "--dry-run"))
+        self.assertEqual(result["recommended"]["cli"], "qoder")
+        self.assertEqual(result["excluded"], [{"cli": "workbuddy", "reason": "cli_not_installed"}])
+
+    def test_strict_priority_preserves_an_explicit_cli_and_model(self):
+        self.enable_strict_priority()
+        allowed = [{"cli": "workbuddy", "model": "fixture-free", "display": "workbuddy=fixture-free"},
+                   {"cli": "qoder", "model": "Efficient", "display": "qoder=Efficient"},
+                   {"cli": "codex-cli", "model": "gpt-5.6-terra", "display": "codex-cli=gpt-5.6-terra"}]
+        self.save_plan([{"id": "item-001", "state": "pending", "job_ids": []}], allowed)
+        result = self.run_command(self.args("--plan-id", "fixture-plan", "--checklist-item", "item-001",
+                                            "--cli", "codex-cli", "--model", "gpt-5.6-terra", "--dry-run"))
+        self.assertEqual(result["recommended"]["cli"], "codex-cli")
+        self.assertEqual(result["recommended"]["model"], "gpt-5.6-terra")
+        self.assertTrue(result["explicit_selection"])
 
     def test_routing_uses_metadata_without_replaying_provider_logs(self):
         path = jobs.job_dir("owned-history", must_exist=False)

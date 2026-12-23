@@ -1,0 +1,196 @@
+{
+  "retrieved_at": "2026-12-10",
+  "enabled_cli_order": [
+    "workbuddy",
+    "qoder",
+    "antigravity",
+    "codex-cli"
+  ],
+  "strict_cli_priority_requested": true,
+  "configured_agents": {
+    "antigravity": {
+      "display_name": "Google Antigravity CLI (agy)",
+      "description": "Local agy CLI with full filesystem, terminal and network access; no approval prompts",
+      "docs_url": "https://antigravity.google/docs/cli/headless/",
+      "prompt_transport": "jsonl-stdin",
+      "model_args": [
+        "--model",
+        "{model}"
+      ],
+      "models": [
+        "gemini-4-hydrogen-low",
+        "gemini-4-hydrogen-medium",
+        "gemini-4-hydrogen-high",
+        "gemini-4-hydrogen-xhigh"
+      ],
+      "cli_agent_args": [
+        "--agent",
+        "{cli_agent}"
+      ],
+      "reasoning_effort_args": [
+        "--effort",
+        "{reasoning_effort}"
+      ]
+    },
+    "qoder": {
+      "display_name": "Qoder CLI",
+      "description": "Local Qoder CLI with full access and no approval prompts",
+      "docs_url": "https://docs.qoder.com/cli/run-in-scripts",
+      "prompt_transport": "stdin",
+      "model_args": [
+        "--model",
+        "{model}"
+      ],
+      "models": [
+        "Efficient"
+      ],
+      "cli_agent_args": [
+        "--agent",
+        "{cli_agent}"
+      ]
+    },
+    "codex-cli": {
+      "display_name": "Codex CLI (latest stable, full access)",
+      "description": "Official standalone Codex CLI with full access and no approval prompts",
+      "docs_url": "https://developers.openai.com/codex/cli/reference",
+      "prompt_transport": "stdin",
+      "model_args": [
+        "--model",
+        "{model}"
+      ],
+      "models": [
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna"
+      ],
+      "reasoning_effort_args": [
+        "--config",
+        "model_reasoning_effort=\"{reasoning_effort}\""
+      ],
+      "context_policy": "codex_catalog_max",
+      "context_limits": {
+        "gpt-6.2-sol": {
+          "context_window": 500000,
+          "max_context_window": 872000,
+          "effective_context_window_percent": 95
+        },
+        "gpt-6.2-astra": {
+          "context_window": 272000,
+          "max_context_window": 872000,
+          "effective_context_window_percent": 95
+        },
+        "gpt-6.1-terra": {
+          "context_window": 500000,
+          "max_context_window": 872000,
+          "effective_context_window_percent": 95
+        },
+        "gpt-6.1-sol": {
+          "context_window": 500000,
+          "max_context_window": 872000,
+          "effective_context_window_percent": 95
+        },
+        "gpt-6-astra": {
+          "context_window": 272000,
+          "max_context_window": 872000,
+          "effective_context_window_percent": 95
+        },
+        "gpt-6-sol": {
+          "context_window": 272000,
+          "max_context_window": 872000,
+          "effective_context_window_percent": 95
+        },
+        "gpt-6-luna": {
+          "context_window": 272000,
+          "max_context_window": 872000,
+          "effective_context_window_percent": 95
+        },
+        "gpt-5.6-sol": {
+          "context_window": 272000,
+          "max_context_window": 872000,
+          "effective_context_window_percent": 95
+        },
+        "gpt-5.6-terra": {
+          "context_window": 272000,
+          "max_context_window": 872000,
+          "effective_context_window_percent": 95
+        },
+        "gpt-5.6-luna": {
+          "context_window": 272000,
+          "max_context_window": 872000,
+          "effective_context_window_percent": 95
+        }
+      }
+    },
+    "workbuddy": {
+      "display_name": "WorkBuddy / CodeBuddy CLI (DeepSeek Flash, max)",
+      "description": "DeepSeek Flash preferred (deepseek-v4.1-flash), max reasoning; existing full access profile preserved",
+      "docs_url": "https://www.codebuddy.ai/docs/cli/reference",
+      "prompt_transport": "stdin",
+      "model_args": [
+        "--model",
+        "{model}"
+      ],
+      "models": [
+        "deepseek-v4.1-flash"
+      ],
+      "reasoning_effort_args": [
+        "--effort",
+        "{reasoning_effort}"
+      ],
+      "max_turns_args": [
+        "--max-turns",
+        "{max_turns}"
+      ]
+    }
+  },
+  "locally_discovered_workbuddy_models": [
+    "hy4std",
+    "hy4flash-free",
+    "hy4flash",
+    "minimax-m4",
+    "deepseek-v4.1-flash",
+    "glm-5.4",
+    "glm-5.3",
+    "glm-5.3-flash",
+    "glm-5.2",
+    "space-bunny",
+    "minimax-m3.1-flash",
+    "kimi-k3.1-pro",
+    "kimi-k3-1",
+    "kimi-k2.8-preview",
+    "deepseek-v4-pro",
+    "step-5",
+    "mimo-v2.6-pro"
+  ],
+  "workbuddy_live_model_probe": {
+    "requested": "deepseek-v4.1-flash",
+    "provider_reported": "deepseek-v4.1-flash",
+    "result": "MODEL_OK"
+  },
+  "evidence_limits": [
+    "CLI catalog/--help presence does not prove account entitlement for every model",
+    "only listed configured pool is authorized for execution; research catalog does not widen it",
+    "WorkBuddy max effort/max context and existing permissions preserved",
+    "Gemini Hydrogen four suffixed IDs locally returned by agy models",
+    "Qoder --list-models returned Efficient only"
+  ],
+  "installed_codex_context_probe": {
+    "method": "build_command only; no model request",
+    "models_checked": [
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.1-terra",
+      "gpt-6-luna"
+    ],
+    "model_context_window": 872000,
+    "model_auto_compact_token_limit": 828400,
+    "date": "2026-12-10"
+  }
+}

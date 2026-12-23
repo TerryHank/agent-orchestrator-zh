@@ -25,7 +25,9 @@ class LocalizationTests(unittest.TestCase):
     def test_dynamic_messages_and_statuses_are_chinese(self):
         script = (PLUGIN / "web/app.js").read_text(encoding="utf-8")
         for text in ('每 2 秒刷新一次', '恢复刷新', '发送回答', '回答已保存',
-                     '等待审核', '输入 Token', '输出 Token', "toLocaleDateString('zh-CN'"):
+                     '等待审核', '输入 Token', '输出 Token', "toLocaleDateString('zh-CN'",
+                     '"not_ready": "尚未进入审核"', '"repair_required": "需修复"',
+                     '后续已解决'):
             self.assertIn(text, script)
         for text in ('Needs answer', 'Awaiting review', 'No agents match this filter.',
                      'Answer saved. The agent can continue.', 'Connection unavailable'):
